@@ -784,10 +784,13 @@ def make_button(
     copy_text: str | None = None,
 ):
     sk = {}
-    if style in ("danger", "primary", "success"):
+    if style in ("danger", "primary", "success", "link"):
         sk["style"] = style
     if icon is not None:
-        sk["icon"] = icon
+        try:
+            sk["icon"] = int(str(icon).strip())
+        except Exception:
+            pass
     try:
         if url is not None:
             return Button.url(text, url, **sk)
