@@ -74,18 +74,22 @@ def pick_banner_url(banner) -> str | None:
     return None
 
 
-def inject_banner_html(html: str, banner_url: str | None, *, force: bool = True) -> str:
+def inject_banner_html(
+    html: str,
+    banner_url: str | None,
+    *,
+    force: bool = True,
+    quote: bool = False,
+) -> str:
     """Ensure Rich HTML starts with <figure><img> banner from config.
 
-    Never removes <figure> blocks that contain <audio>/<video> — only pure image
-    banners. If custom HTML already has tg-slideshow / audio / multiple figures,
-    skip injection unless force and no media slideshow present.
+    quote=True wraps the banner figure in a closed <blockquote> so the media
+    appears as a quoted media block (Rich quote-media style).
     """
     if not banner_url or not str(banner_url).startswith(("http://", "https://")):
         return html or ""
     html = html or ""
     low = html.lower()
-    # Custom already has rich media playlist / slideshow — do not touch figures
     if (
         "<tg-slideshow" in low
         or "<audio" in low
@@ -95,7 +99,6 @@ def inject_banner_html(html: str, banner_url: str | None, *, force: bool = True)
         return html
     if not force and "<figure" in low:
         return html
-    # Strip only the first IMAGE banner figure (img without audio/video)
     if force and "<figure" in low:
         def _strip_img_fig(m: re.Match) -> str:
             body = m.group(0).lower()
@@ -104,6 +107,7 @@ def inject_banner_html(html: str, banner_url: str | None, *, force: bool = True)
             if "<img" in body:
                 return ""
             return m.group(0)
+
         html = re.sub(
             r"<figure\b[^>]*>.*?</figure>",
             _strip_img_fig,
@@ -113,10 +117,13 @@ def inject_banner_html(html: str, banner_url: str | None, *, force: bool = True)
         ).lstrip()
     _bu = str(banner_url).split("?", 1)[0].lower()
     if _bu.endswith((".mp4", ".webm", ".mov")):
-        fig = f'<figure><video src="{banner_url}"/></figure>\n'
+        fig = f'<figure><video src="{banner_url}"/></figure>'
     else:
-        fig = f'<figure><img src="{banner_url}"/></figure>\n'
-    return fig + html
+        fig = f'<figure><img src="{banner_url}"/></figure>'
+    if quote:
+        fig = f"<blockquote>\n{fig}\n</blockquote>"
+    return fig + "\n" + html
+
 
 def ensure_audio_figcaptions(html: str) -> str:
     """Telegram often drops <figure><audio> without figcaption — add a fallback."""

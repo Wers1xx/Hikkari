@@ -78,7 +78,13 @@ class Help(loader.Module):
             loader.ConfigValue(
                 "media_quote",
                 "False",
-                lambda: "quote a banner in help",
+                lambda: "quote a banner in help (classic)",
+                validator=loader.validators.Boolean(),
+            ),
+            loader.ConfigValue(
+                "rich_quote_media",
+                False,
+                lambda: "Wrap Rich banner in blockquote (quote-media style)",
                 validator=loader.validators.Boolean(),
             ),
             loader.ConfigValue(
@@ -515,7 +521,7 @@ class Help(loader.Module):
                                 )
                 burl = meta_b or pick_banner_url(self.config.get("banner_url"))
                 if burl:
-                    html = inject_banner_html(html, burl, force=True)
+                    html = inject_banner_html(html, burl, force=True, quote=bool(self.config.get("rich_quote_media")))
 
                 close_mk = [[{"text": "🔻 Закрыть", "action": "close", "style": "danger"}]]
                 with contextlib.suppress(Exception):
@@ -1007,10 +1013,10 @@ class Help(loader.Module):
 
                 # Always put config banner into first page (random local/http works)
                 if banner_url:
-                    pages[0] = inject_banner_html(pages[0], banner_url, force=True)
+                    pages[0] = inject_banner_html(pages[0], banner_url, force=True, quote=bool(self.config.get("rich_quote_media")))
                     if real_total > 1:
                         pages = list(pages)
-                        pages[0] = inject_banner_html(pages[0], banner_url, force=True)
+                        pages[0] = inject_banner_html(pages[0], banner_url, force=True, quote=bool(self.config.get("rich_quote_media")))
                 m = await self.inline.rich(
                     message,
                     pages[0],

@@ -141,7 +141,13 @@ class TestMod(loader.Module):
             loader.ConfigValue(
                 "quote_media",
                 False,
-                "Switch preview media to quote in ping",
+                "Switch preview media to quote in ping (classic)",
+                validator=loader.validators.Boolean(),
+            ),
+            loader.ConfigValue(
+                "rich_quote_media",
+                False,
+                "Wrap Rich banner in blockquote (quote-media style)",
                 validator=loader.validators.Boolean(),
             ),
             loader.ConfigValue(
@@ -466,7 +472,7 @@ class TestMod(loader.Module):
                 )
                 if use_raw:
                     html = to_rich_compatible(placeholders_msg)
-                    html = inject_banner_html(html, burl, force=True)
+                    html = inject_banner_html(html, burl, force=True, quote=bool(self.config.get("rich_quote_media")))
                 else:
                     ghash = utils.get_git_hash() or ""
                     if ghash:
@@ -520,7 +526,7 @@ class TestMod(loader.Module):
                         banner_url=burl,
                     )
                 html = to_rich_compatible(html)
-                html = inject_banner_html(html, burl, force=True)
+                html = inject_banner_html(html, burl, force=True, quote=bool(self.config.get("rich_quote_media")))
                 btn_html = parse_rich_url_buttons(
                     str(self.config.get("rich_buttons") or "")
                 )
@@ -688,7 +694,7 @@ class TestMod(loader.Module):
                 )
                 html = to_rich_compatible(html)
                 from ..utils.rich_api import inject_banner_html as _inj
-                html = _inj(html, burl, force=True)
+                html = _inj(html, burl, force=True, quote=bool(self.config.get("rich_quote_media")))
                 m = await self.inline.rich(
                     message,
                     html,

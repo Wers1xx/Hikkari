@@ -113,6 +113,12 @@ class HikkariFindMod(loader.Module):
                 validator=loader.validators.String(),
             ),
             loader.ConfigValue(
+                "rich_quote_media",
+                False,
+                lambda: "Wrap Rich banner in blockquote (quote-media style)",
+                validator=loader.validators.Boolean(),
+            ),
+            loader.ConfigValue(
                 "max_results",
                 50,
                 lambda: "Max search results to page through",
@@ -432,7 +438,10 @@ class HikkariFindMod(loader.Module):
                     f"<p>📄 {page + 1}/{len(items)} · <b>{utils.escape_html(q)}</b></p>",
                 ]
                 if banner:
-                    parts.insert(0, f'<figure><img src="{banner}"/></figure>')
+                    _fig = f'<figure><img src="{banner}"/></figure>'
+                    if self.config.get("rich_quote_media"):
+                        _fig = "<blockquote>\n" + _fig + "\n</blockquote>"
+                    parts.insert(0, _fig)
                 # styles live inside Rich HTML — survive every edit
                 btn_html = markup_to_tg_rows(unit_rows, uid or "")
                 if btn_html:
@@ -479,7 +488,10 @@ class HikkariFindMod(loader.Module):
                     f"<p>📄 {page + 1}/{len(items)} · <b>{utils.escape_html(q)}</b></p>",
                 ]
                 if banner:
-                    parts.insert(0, f'<figure><img src="{banner}"/></figure>')
+                    _fig = f'<figure><img src="{banner}"/></figure>'
+                    if self.config.get("rich_quote_media"):
+                        _fig = "<blockquote>\n" + _fig + "\n</blockquote>"
+                    parts.insert(0, _fig)
                 kw["rich_message"] = to_rich_compatible("\n".join(parts))
             elif banner:
                 kw["photo"] = banner
