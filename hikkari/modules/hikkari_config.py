@@ -141,6 +141,9 @@ class HikkariConfigMod(loader.Module):
                 return await message.edit(text, reply_markup=markup)
             except Exception:
                 pass
+            _rq = self._cfg_rich_message(text)
+            if _rq:
+                banner_kw = {'rich_message': _rq}
             return await self.inline.form(
                 text,
                 message=message,
@@ -150,6 +153,9 @@ class HikkariConfigMod(loader.Module):
             )
 
         # Fresh .cfg open — single classic form with banner
+        _rq = self._cfg_rich_message(text)
+        if _rq:
+            banner_kw = {'rich_message': _rq}
         return await self.inline.form(
             text,
             message=message,
@@ -209,6 +215,47 @@ class HikkariConfigMod(loader.Module):
 
 
     @staticmethod
+
+    def _cfg_rich_message(self, text: str) -> str | None:
+        """When rich_quote_media: HTML with quoted banner + text (Find-style)."""
+        if not bool(self.config.get("rich_quote_media")):
+            return None
+        try:
+            from ..utils.rich import can_use_rich
+            if not can_use_rich(self._client, getattr(self, "_db", None)):
+                return None
+        except Exception:
+            return None
+        url = str(self.config.get("banner_url") or "").strip()
+        if url and hasattr(utils, "is_bad_media") and utils.is_bad_media(url):
+            url = ""
+        parts: list[str] = []
+        if url and url.startswith(("http://", "https://")):
+            low = url.split("?", 1)[0].lower()
+            if low.endswith((".mp4", ".webm", ".mov")):
+                fig = f'<figure><video src="{url}"/></figure>'
+            else:
+                fig = f'<figure><img src="{url}"/></figure>'
+            parts.append("<blockquote>\n" + fig + "\n</blockquote>")
+        # body
+        body = (text or "").strip()
+        if body:
+            # keep as rich-compatible paragraph block
+            if "<blockquote" not in body.lower() and "<table" not in body.lower():
+                parts.append("<blockquote>\n" + body + "\n</blockquote>")
+            else:
+                parts.append(body)
+        if not parts:
+            return None
+        html = "\n".join(parts)
+        try:
+            from ..utils.rich_api import to_rich_compatible
+            html = to_rich_compatible(html)
+        except Exception:
+            pass
+        return html
+
+
     def prep_value(value: typing.Any) -> typing.Any:
         if isinstance(value, str):
             return f"<b><code>{utils.escape_html(value.strip())}</code></b>"

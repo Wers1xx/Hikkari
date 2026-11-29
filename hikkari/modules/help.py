@@ -934,7 +934,11 @@ class Help(loader.Module):
                 ) -> str:
                     parts: list[str] = []
                     if with_banner and banner_url:
-                        _fig = f'<figure><img src="{banner_url}"/></figure>'
+                        _bu = str(banner_url).split("?", 1)[0].lower()
+                        if _bu.endswith((".mp4", ".webm", ".mov")):
+                            _fig = f'<figure><video src="{banner_url}"/></figure>'
+                        else:
+                            _fig = f'<figure><img src="{banner_url}"/></figure>'
                         if bool(self.config.get("rich_quote_media")):
                             _fig = "<blockquote>\n" + _fig + "\n</blockquote>"
                         parts.append(_fig)
@@ -1020,16 +1024,19 @@ class Help(loader.Module):
                     if real_total > 1:
                         pages = list(pages)
                         pages[0] = inject_banner_html(pages[0], banner_url, force=True, quote=bool(self.config.get("rich_quote_media")))
-                _thumb = None if bool(self.config.get("rich_quote_media")) else banner_url
-                m = await self.inline.rich(
-                    message,
-                    pages[0],
-                    title="Hikkari Help",
-                    description=text_header[:80],
-                    thumbnail_url=_thumb,
+                # Same path as HikkariFind: form + rich_message (quote works here)
+                _rm = pages[0]
+                try:
+                    from ..utils.rich_api import to_rich_compatible
+                    _rm = to_rich_compatible(_rm)
+                except Exception:
+                    pass
+                m = await self.inline.form(
+                    text=text_header[:80] or "Hikkari Help",
+                    message=message,
+                    reply_markup=None,
                     silent=True,
-                    pages=pages if real_total > 1 else None,
-                    page=0,
+                    rich_message=_rm,
                 )
                 # Large video banner can break Rich → retry without media
                 if not m and banner_url:
