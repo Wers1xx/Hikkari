@@ -934,7 +934,10 @@ class Help(loader.Module):
                 ) -> str:
                     parts: list[str] = []
                     if with_banner and banner_url:
-                        parts.append(f'<figure><img src="{banner_url}"/></figure>')
+                        _fig = f'<figure><img src="{banner_url}"/></figure>'
+                        if bool(self.config.get("rich_quote_media")):
+                            _fig = "<blockquote>\n" + _fig + "\n</blockquote>"
+                        parts.append(_fig)
                     head = f"<h2>{text_header}</h2>"
                     # Header already has module count — only show page when multi-page
                     if pages_total and pages_total > 1 and page is not None:
@@ -1017,12 +1020,13 @@ class Help(loader.Module):
                     if real_total > 1:
                         pages = list(pages)
                         pages[0] = inject_banner_html(pages[0], banner_url, force=True, quote=bool(self.config.get("rich_quote_media")))
+                _thumb = None if bool(self.config.get("rich_quote_media")) else banner_url
                 m = await self.inline.rich(
                     message,
                     pages[0],
                     title="Hikkari Help",
                     description=text_header[:80],
-                    thumbnail_url=banner_url,
+                    thumbnail_url=_thumb,
                     silent=True,
                     pages=pages if real_total > 1 else None,
                     page=0,

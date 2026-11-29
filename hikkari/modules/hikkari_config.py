@@ -103,6 +103,12 @@ class HikkariConfigMod(loader.Module):
                 lambda: "Invert media (quote style) for config banner",
                 validator=loader.validators.Boolean(),
             ),
+            loader.ConfigValue(
+                "rich_quote_media",
+                False,
+                lambda: "Wrap Rich banner in blockquote (quote-media style)",
+                validator=loader.validators.Boolean(),
+            ),
         )
 
 
