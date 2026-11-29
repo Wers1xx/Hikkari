@@ -538,7 +538,7 @@ class Help(loader.Module):
                             description=self._plain_doc(
                                 inspect.getdoc(module), "Module help"
                             )[:80],
-                            thumbnail_url=burl,
+                            thumbnail_url=(None if bool(self.config.get("rich_quote_media")) else burl),
                             reply_markup=close_mk,
                             silent=True,
                         )
@@ -958,7 +958,7 @@ class Help(loader.Module):
                         full_html,
                         title="Hikkari Help",
                         description=text_header[:80],
-                        thumbnail_url=banner_url,
+                        thumbnail_url=(None if bool(self.config.get("rich_quote_media")) else banner_url),
                         reply_markup=[[{"text": "🔻 Закрыть", "action": "close", "style": "danger"}]],
                         silent=True,
                         pages=None,

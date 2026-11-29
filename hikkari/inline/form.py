@@ -781,7 +781,10 @@ class Form(InlineUnit):
             "future": Event(),
             "force_me": True,
             "disable_security": False,
-            **({"thumbnail_url": thumbnail_url} if thumbnail_url else {}),
+            **({"thumbnail_url": thumbnail_url} if (
+                thumbnail_url
+                and "<blockquote>" not in (html or "").lower()
+            ) else {}),
             **({"message": message} if isinstance(message, Message) else {}),
         }
 
