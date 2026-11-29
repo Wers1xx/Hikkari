@@ -103,12 +103,7 @@ class HikkariConfigMod(loader.Module):
                 lambda: "Invert media (quote style) for config banner",
                 validator=loader.validators.Boolean(),
             ),
-            loader.ConfigValue(
-                "rich_quote_media",
-                False,
-                lambda: "Wrap Rich banner in blockquote (quote-media style)",
-                validator=loader.validators.Boolean(),
-            ),
+
         )
 
 
@@ -141,9 +136,6 @@ class HikkariConfigMod(loader.Module):
                 return await message.edit(text, reply_markup=markup)
             except Exception:
                 pass
-            _rq = self._cfg_rich_message(text if isinstance(text, str) else "")
-            if _rq:
-                banner_kw = {'rich_message': _rq}
             return await self.inline.form(
                 text,
                 message=message,
@@ -153,9 +145,6 @@ class HikkariConfigMod(loader.Module):
             )
 
         # Fresh .cfg open — single classic form with banner
-        _rq = self._cfg_rich_message(text if isinstance(text, str) else "")
-        if _rq:
-            banner_kw = {'rich_message': _rq}
         return await self.inline.form(
             text,
             message=message,
@@ -215,49 +204,6 @@ class HikkariConfigMod(loader.Module):
 
 
     @staticmethod
-
-    def _cfg_rich_message(self, text=None):
-        """When rich_quote_media: HTML with quoted banner + body (Find-style)."""
-        try:
-            if not bool(self.config.get("rich_quote_media")):
-                return None
-        except Exception:
-            return None
-        try:
-            from ..utils.rich import can_use_rich
-            if not can_use_rich(self._client, getattr(self, "_db", None)):
-                return None
-        except Exception:
-            return None
-        url = str(self.config.get("banner_url") or "").strip()
-        try:
-            if url and hasattr(utils, "is_bad_media") and utils.is_bad_media(url):
-                url = ""
-        except Exception:
-            pass
-        parts = []
-        if url.startswith(("http://", "https://")):
-            low = url.split("?", 1)[0].lower()
-            if low.endswith((".mp4", ".webm", ".mov")):
-                fig = f'<figure><video src="{url}"/></figure>'
-            else:
-                fig = f'<figure><img src="{url}"/></figure>'
-            parts.append("<blockquote>\n" + fig + "\n</blockquote>")
-        body = (text or "").strip() if isinstance(text, str) else ""
-        if body:
-            if "<blockquote" not in body.lower() and "<table" not in body.lower():
-                parts.append("<blockquote>\n" + body + "\n</blockquote>")
-            else:
-                parts.append(body)
-        if not parts:
-            return None
-        html = "\n".join(parts)
-        try:
-            from ..utils.rich_api import to_rich_compatible
-            html = to_rich_compatible(html)
-        except Exception:
-            pass
-        return html
 
 
     def prep_value(value: typing.Any) -> typing.Any:
