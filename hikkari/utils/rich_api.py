@@ -99,6 +99,15 @@ def inject_banner_html(
         return html
     if not force and "<figure" in low:
         return html
+        # Drop leading quoted banner so we can re-inject cleanly
+    if force:
+        html = re.sub(
+            r"^\s*<blockquote>\s*<figure\b[^>]*>.*?</figure>\s*</blockquote>\s*",
+            "",
+            html,
+            count=1,
+            flags=re.I | re.S,
+        )
     if force and "<figure" in low:
         def _strip_img_fig(m: re.Match) -> str:
             body = m.group(0).lower()
@@ -544,20 +553,25 @@ def build_info_html(
     footer: str = "",
     header: tuple[str, str] = ("Component", "Current release"),
     banner_url: str | None = None,
+    quote: bool = False,
 ) -> str:
     """Official Rich HTML (html field) for answerInlineQuery / sendRichMessage."""
     parts: list[str] = []
     if banner_url and str(banner_url).startswith(("http://", "https://")):
-        # Official Rich HTML media block
-        parts.append(
+        fig = (
             f'<figure><img src="{banner_url}"/>'
             f"<figcaption>{title}</figcaption></figure>"
         )
+        if quote:
+            fig = "<blockquote>\n" + fig + "\n</blockquote>"
+        parts.append(fig)
     parts.append(f"<h2>{title}</h2>")
     parts.append(html_table(rows, header=header))
     if footer:
         parts.append(f"<p><i>{footer}</i></p>")
     return "\n".join(parts)
+
+
 
 
 def _resolve_chat_id(chat_id) -> int | str | None:

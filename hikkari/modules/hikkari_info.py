@@ -101,7 +101,13 @@ class HikkariInfoMod(loader.Module):
             loader.ConfigValue(
                 "quote_media",
                 True,
-                "Switch preview media to quote",
+                "Switch preview media to quote (classic)",
+                validator=loader.validators.Boolean(),
+            ),
+            loader.ConfigValue(
+                "rich_quote_media",
+                False,
+                "Wrap Rich banner in blockquote (quote-media style)",
                 validator=loader.validators.Boolean(),
             ),
             loader.ConfigValue(
@@ -395,8 +401,14 @@ class HikkariInfoMod(loader.Module):
             ):
                 tmpl = str(custom)
             html = _format_info_template(tmpl, data)
-            if burl and "<figure" not in html.lower():
-                html = f'<figure><img src="{burl}"/></figure>\n' + html
+            if burl:
+                from ..utils.rich_api import inject_banner_html
+                html = inject_banner_html(
+                    html,
+                    burl,
+                    force=True,
+                    quote=bool(self.config.get("rich_quote_media")),
+                )
             with contextlib.suppress(Exception):
                 from ..utils.rich_api import to_rich_compatible, normalize_rich_html
                 html = to_rich_compatible(html)

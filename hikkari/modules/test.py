@@ -691,6 +691,7 @@ class TestMod(loader.Module):
                     rows=rows,
                     footer="Process = this userbot instance",
                     banner_url=burl,
+                    quote=bool(self.config.get("rich_quote_media")),
                 )
                 html = to_rich_compatible(html)
                 from ..utils.rich_api import inject_banner_html as _inj
