@@ -835,11 +835,14 @@ class Help(loader.Module):
                     if not rows:
                         return ""
                     table = html_table(rows, header=("Module", "Commands"))
+                    tl = (title or "").lower()
+                    if "core" in tl or "встроен" in tl:
+                        em = '<tg-emoji emoji-id="5778423822940114949">🛡</tg-emoji>'
+                    else:
+                        em = '<tg-emoji emoji-id="5931409969613116639">📦</tg-emoji>'
                     return (
                         f"<details>"
-                        f"<summary>"
-                        f'<tg-emoji emoji-id="5778423822940114949">🛡</tg-emoji> '
-                        f"<b>{title}</b> ({len(rows)})</summary>\n"
+                        f"<summary>{em} <b>{title}</b> ({len(rows)})</summary>\n"
                         f"{table}\n"
                         f"</details>"
                     )
@@ -1081,65 +1084,115 @@ class Help(loader.Module):
 
 
 
+
         async def _send_classic_help(text_header: str, sections: list[tuple[str, list[str]]]) -> bool:
-            """Classic blockquote help; inline pages when over ~4000 chars."""
+            """Classic help: separate blockquotes for Core/Loaded; paginate only at limit."""
             try:
                 icon = self.config.get("desc_icon") or ""
-                bodies = []
+                # Preserve section identity (Core vs Loaded) as separate blocks
+                blocks: list[tuple[str, list[str]]] = []
                 for sec, lines in sections:
-                    body = "".join(lines)
-                    if body.strip():
-                        bodies.append(body)
-                if not bodies:
+                    cleaned = [ln for ln in lines if str(ln).strip()]
+                    if cleaned:
+                        blocks.append((sec, cleaned))
+                if not blocks:
                     return False
 
-                def pack(parts: list[str]) -> str:
-                    chunks = [f"{icon} {text_header}"]
-                    for b in parts:
-                        chunks.append(f"<blockquote expandable>{b}</blockquote>")
-                    return "\n".join(chunks)
+                LIMIT = 3900
 
-                full = pack(bodies)
-                # Single message if fits
-                if len(full) <= 3900:
-                    await utils.answer(
-                        message,
-                        full,
-                        file=banner,
-                        invert_media=self.config["invert_media"],
-                        photo=banner_url_str,
-                        skip_rich=True,
-                    )
-                    return True
+                def render_page(page_blocks: list[tuple[str, list[str]]], *, with_header: bool) -> str:
+                    parts: list[str] = []
+                    if with_header:
+                        parts.append(f"{icon} {text_header}")
+                    for _sec, lines in page_blocks:
+                        body = "".join(lines)
+                        if body.strip():
+                            parts.append(f"<blockquote expandable>{body}</blockquote>")
+                    return "\n".join(parts)
 
-                # Split into pages that fit ~3900
-                pages: list[str] = []
-                # page 0 includes header; subsequent pages only blockquotes continuation
-                buf: list[str] = []
-                for b in bodies:
-                    # further split each body by lines if needed
-                    lines = re.findall(r".+(?:\n|$)", b) or [b]
-                    for ln in lines:
-                        trial_parts = buf + [ln]
-                        # estimate
-                        if buf and len(pack(trial_parts if pages else trial_parts)) > 3900:
-                            pages.append("".join(buf))
-                            buf = [ln]
+                # Greedy pack lines into pages without breaking section identity:
+                # walk lines in order; when adding next line would exceed LIMIT, start new page.
+                pages: list[list[tuple[str, list[str]]]] = []
+                # current page: list of (sec, lines_on_this_page)
+                cur: list[tuple[str, list[str]]] = []
+                cur_sec = None
+                cur_lines: list[str] = []
+
+                def flush_sec():
+                    nonlocal cur_sec, cur_lines
+                    if cur_sec is not None and cur_lines:
+                        cur.append((cur_sec, list(cur_lines)))
+                    cur_sec = None
+                    cur_lines = []
+
+                def flush_page():
+                    nonlocal cur
+                    flush_sec()
+                    if cur:
+                        pages.append(cur)
+                        cur = []
+
+                def page_len_if_add(sec: str, line: str) -> int:
+                    # simulate adding line to current page
+                    trial = []
+                    for s, ls in cur:
+                        trial.append((s, list(ls)))
+                    if cur_sec is not None:
+                        if trial and trial[-1][0] == cur_sec:
+                            trial[-1] = (cur_sec, trial[-1][1] + cur_lines + [line])
                         else:
-                            buf.append(ln)
-                if buf:
-                    pages.append("".join(buf))
+                            trial.append((cur_sec, list(cur_lines) + [line]))
+                    else:
+                        # new sec on this page
+                        if trial and trial[-1][0] == sec:
+                            trial[-1] = (sec, trial[-1][1] + [line])
+                        else:
+                            trial.append((sec, [line]))
+                    return len(render_page(trial, with_header=(len(pages) == 0)))
+
+                for sec, lines in blocks:
+                    for line in lines:
+                        # If current page empty, always take the line
+                        empty = not cur and not cur_lines
+                        if empty:
+                            cur_sec = sec
+                            cur_lines = [line]
+                            continue
+                        # same section continues
+                        if cur_sec is None:
+                            cur_sec = sec
+                        if sec != cur_sec:
+                            # section boundary — try keep on same page first
+                            trial_len = page_len_if_add(sec, line)
+                            if trial_len <= LIMIT:
+                                flush_sec()
+                                cur_sec = sec
+                                cur_lines = [line]
+                            else:
+                                flush_page()
+                                cur_sec = sec
+                                cur_lines = [line]
+                            continue
+                        # same section: try add line
+                        trial_len = page_len_if_add(sec, line)
+                        if trial_len <= LIMIT:
+                            cur_lines.append(line)
+                        else:
+                            flush_page()
+                            cur_sec = sec
+                            cur_lines = [line]
+                flush_page()
+
                 if not pages:
                     return False
 
                 def page_html(i: int) -> str:
-                    body = pages[i]
-                    if i == 0:
-                        return f"{icon} {text_header}\n<blockquote expandable>{body}</blockquote>"
-                    return f"<blockquote expandable>{body}</blockquote>"
+                    return render_page(pages[i], with_header=(i == 0))
 
-                # If only one page after split still ok
-                if len(pages) == 1 and len(page_html(0)) <= 3900:
+                total = len(pages)
+
+                # Single page — plain message, no inline form
+                if total == 1:
                     await utils.answer(
                         message,
                         page_html(0),
@@ -1151,10 +1204,9 @@ class Help(loader.Module):
                     return True
 
                 if not getattr(self.inline, "init_complete", False):
-                    # fallback: first chunk only, no file
                     await utils.answer(
                         message,
-                        page_html(0)[:3900],
+                        page_html(0)[:LIMIT],
                         file=banner,
                         invert_media=self.config["invert_media"],
                         photo=banner_url_str,
@@ -1162,34 +1214,35 @@ class Help(loader.Module):
                     )
                     return True
 
-                total = len(pages)
+                def page_buttons(cur_page: int) -> list:
+                    """Numbered page buttons (jump), max ~8 per row."""
+                    rows = []
+                    row = []
+                    for i in range(total):
+                        label = f"· {i + 1} ·" if i == cur_page else str(i + 1)
+                        row.append({"text": label, "callback": goto, "args": (i,)})
+                        if len(row) >= 8:
+                            rows.append(row)
+                            row = []
+                    if row:
+                        rows.append(row)
+                    rows.append([{"text": "🔻 Close", "action": "close", "style": "danger"}])
+                    return rows
 
                 async def goto(call, page: int):
-                    page = max(0, min(page, total - 1))
-                    nav = []
-                    if page > 0:
-                        nav.append({"text": "◀", "callback": goto, "args": (page - 1,)})
-                    nav.append({"text": f"{page + 1}/{total}", "data": "noop"})
-                    if page < total - 1:
-                        nav.append({"text": "▶", "callback": goto, "args": (page + 1,)})
-                    mk = [nav, [{"text": "🔻 Close", "action": "close", "style": "danger"}]]
-                    await call.edit(page_html(page), reply_markup=mk)
+                    page = max(0, min(int(page), total - 1))
+                    await call.edit(page_html(page), reply_markup=page_buttons(page))
 
-                first_nav = [{"text": f"1/{total}", "data": "noop"}]
-                if total > 1:
-                    first_nav.append({"text": "▶", "callback": goto, "args": (1,)})
                 await self.inline.form(
                     page_html(0),
                     message=message if getattr(message, "out", False) else utils.get_chat_id(message),
-                    reply_markup=[first_nav, [{"text": "🔻 Close", "action": "close", "style": "danger"}]],
+                    reply_markup=page_buttons(0),
                     silent=True,
-                    **({} if not banner_url_str else {}),
                 )
                 return True
             except Exception:
                 logger.debug("classic help failed", exc_info=True)
                 return False
-
 
         match True:
             case _ if only_core:
