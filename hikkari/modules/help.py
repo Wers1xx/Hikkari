@@ -799,8 +799,11 @@ class Help(loader.Module):
             try:
                 from ..utils.rich import can_use_rich
                 from ..utils.rich_api import pick_banner_url, inject_banner_html, html_table
+                if not bool(self.config.get("rich_mode", True)):
+                    logger.info("help rich skipped: Help rich_mode off")
+                    return False
                 if not can_use_rich(self._client, self._db):
-                    logger.info("help rich skipped: rich_mode off or no Premium")
+                    logger.info("help rich skipped: global rich off or no Premium")
                     return False
                 if not getattr(self.inline, "init_complete", False):
                     logger.info("help rich skipped: inline bot not ready")
@@ -832,24 +835,14 @@ class Help(loader.Module):
                     if not rows:
                         return ""
                     table = html_table(rows, header=("Module", "Commands"))
-                    # closed by default (no open attribute)
                     return (
                         f"<details>"
-                        f"<summary><b>{title}</b> ({len(rows)})</summary>\n"
+                        f"<summary>"
+                        f'<tg-emoji emoji-id="5778423822940114949">🛡</tg-emoji> '
+                        f"<b>{title}</b> ({len(rows)})</summary>\n"
                         f"{table}\n"
                         f"</details>"
                     )
-
-                # Keep section order: typically Core then Loaded
-                section_rows: list[tuple[str, list[tuple[str, str]]]] = []
-                for sec_title, joined in sections:
-                    rows = _rows_from_joined(joined)
-                    if rows:
-                        section_rows.append((sec_title, rows))
-                if not section_rows:
-                    return False
-
-                total_mods = sum(len(r) for _, r in section_rows)
 
                 def _build_html(
                     chunks: list[tuple[str, list[tuple[str, str]]]],
@@ -868,7 +861,7 @@ class Help(loader.Module):
                         # Rich help: always quote banner (desired look)
                         _fig = "<blockquote>\n" + _fig + "\n</blockquote>"
                         parts.append(_fig)
-                    head = f"<h2>{text_header}</h2>"
+                    head = f'<h2><tg-emoji emoji-id="5438496463044752972">⭐</tg-emoji> {text_header}</h2>'
                     # Header already has module count — only show page when multi-page
                     if pages_total and pages_total > 1 and page is not None:
                         head += f"<p><i>{page + 1}/{pages_total}</i></p>"
@@ -1080,13 +1073,13 @@ class Help(loader.Module):
 
         match True:
             case _ if only_core:
-                if await _send_help_pages(reply, [("Core", core_)]):
+                if bool(self.config.get("rich_mode", True)) and await _send_help_pages(reply, [("Core", core_)]):
                     return
                 await utils.answer(
                     message,
                     (
                         "<tg-emoji emoji-id=5438496463044752972>⭐️</tg-emoji>"
-                        + " {}\n <blockquote>{}</blockquote><blockquote>{}</blockquote>"
+                        + " {}\n <blockquote expandable>{}</blockquote><blockquote expandable>{}</blockquote>"
                     ).format(
                         reply,
                         "".join(core_),
@@ -1102,13 +1095,13 @@ class Help(loader.Module):
                     skip_rich=True,
                 )
             case _ if only_loaded:
-                if await _send_help_pages(reply, [("Loaded", plain_ + (no_commands_ if force else []))]):
+                if bool(self.config.get("rich_mode", True)) and await _send_help_pages(reply, [("Loaded", plain_ + (no_commands_ if force else []))]):
                     return
                 await utils.answer(
                     message,
                     (
                         "<tg-emoji emoji-id=5438496463044752972>⭐️</tg-emoji>"
-                        + " {}\n <blockquote>{}</blockquote><blockquote>{}</blockquote>"
+                        + " {}\n <blockquote expandable>{}</blockquote><blockquote expandable>{}</blockquote>"
                     ).format(
                         reply,
                         "".join(plain_ + (no_commands_ if force else [])),
@@ -1124,13 +1117,13 @@ class Help(loader.Module):
                     skip_rich=True,
                 )
             case _:
-                if await _send_help_pages(reply, [("Core", core_), ("Loaded", plain_ + (no_commands_ if force else []))]):
+                if bool(self.config.get("rich_mode", True)) and await _send_help_pages(reply, [("Core", core_), ("Loaded", plain_ + (no_commands_ if force else []))]):
                     return
                 await utils.answer(
                     message,
                     (
                         "<tg-emoji emoji-id=5438496463044752972>⭐️</tg-emoji>"
-                        + " {}\n <blockquote>{}</blockquote><blockquote>{}</blockquote><blockquote>{}</blockquote>"
+                        + " {}\n <blockquote expandable>{}</blockquote><blockquote expandable>{}</blockquote><blockquote expandable>{}</blockquote>"
                     ).format(
                         reply,
                         "".join(core_),
