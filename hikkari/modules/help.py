@@ -872,6 +872,15 @@ class Help(loader.Module):
                             parts.append(blk)
                     return "\n".join(parts)
 
+
+                section_rows: list[tuple[str, list[tuple[str, str]]]] = []
+                for sec_title, joined in sections:
+                    rows = _rows_from_joined(joined)
+                    if rows:
+                        section_rows.append((sec_title, rows))
+                if not section_rows:
+                    return False
+
                 full_html = _build_html(section_rows, with_banner=True)
 
                 # Under limit → ONE message, no nav buttons at all
@@ -1071,74 +1080,134 @@ class Help(loader.Module):
 
 
 
+
+        async def _send_classic_help(text_header: str, sections: list[tuple[str, list[str]]]) -> bool:
+            """Classic blockquote help; inline pages when over ~4000 chars."""
+            try:
+                icon = self.config.get("desc_icon") or ""
+                bodies = []
+                for sec, lines in sections:
+                    body = "".join(lines)
+                    if body.strip():
+                        bodies.append(body)
+                if not bodies:
+                    return False
+
+                def pack(parts: list[str]) -> str:
+                    chunks = [f"{icon} {text_header}"]
+                    for b in parts:
+                        chunks.append(f"<blockquote expandable>{b}</blockquote>")
+                    return "\n".join(chunks)
+
+                full = pack(bodies)
+                # Single message if fits
+                if len(full) <= 3900:
+                    await utils.answer(
+                        message,
+                        full,
+                        file=banner,
+                        invert_media=self.config["invert_media"],
+                        photo=banner_url_str,
+                        skip_rich=True,
+                    )
+                    return True
+
+                # Split into pages that fit ~3900
+                pages: list[str] = []
+                # page 0 includes header; subsequent pages only blockquotes continuation
+                buf: list[str] = []
+                for b in bodies:
+                    # further split each body by lines if needed
+                    lines = re.findall(r".+(?:\n|$)", b) or [b]
+                    for ln in lines:
+                        trial_parts = buf + [ln]
+                        # estimate
+                        if buf and len(pack(trial_parts if pages else trial_parts)) > 3900:
+                            pages.append("".join(buf))
+                            buf = [ln]
+                        else:
+                            buf.append(ln)
+                if buf:
+                    pages.append("".join(buf))
+                if not pages:
+                    return False
+
+                def page_html(i: int) -> str:
+                    body = pages[i]
+                    if i == 0:
+                        return f"{icon} {text_header}\n<blockquote expandable>{body}</blockquote>"
+                    return f"<blockquote expandable>{body}</blockquote>"
+
+                # If only one page after split still ok
+                if len(pages) == 1 and len(page_html(0)) <= 3900:
+                    await utils.answer(
+                        message,
+                        page_html(0),
+                        file=banner,
+                        invert_media=self.config["invert_media"],
+                        photo=banner_url_str,
+                        skip_rich=True,
+                    )
+                    return True
+
+                if not getattr(self.inline, "init_complete", False):
+                    # fallback: first chunk only, no file
+                    await utils.answer(
+                        message,
+                        page_html(0)[:3900],
+                        file=banner,
+                        invert_media=self.config["invert_media"],
+                        photo=banner_url_str,
+                        skip_rich=True,
+                    )
+                    return True
+
+                total = len(pages)
+
+                async def goto(call, page: int):
+                    page = max(0, min(page, total - 1))
+                    nav = []
+                    if page > 0:
+                        nav.append({"text": "◀", "callback": goto, "args": (page - 1,)})
+                    nav.append({"text": f"{page + 1}/{total}", "data": "noop"})
+                    if page < total - 1:
+                        nav.append({"text": "▶", "callback": goto, "args": (page + 1,)})
+                    mk = [nav, [{"text": "🔻 Close", "action": "close", "style": "danger"}]]
+                    await call.edit(page_html(page), reply_markup=mk)
+
+                first_nav = [{"text": f"1/{total}", "data": "noop"}]
+                if total > 1:
+                    first_nav.append({"text": "▶", "callback": goto, "args": (1,)})
+                await self.inline.form(
+                    page_html(0),
+                    message=message if getattr(message, "out", False) else utils.get_chat_id(message),
+                    reply_markup=[first_nav, [{"text": "🔻 Close", "action": "close", "style": "danger"}]],
+                    silent=True,
+                    **({} if not banner_url_str else {}),
+                )
+                return True
+            except Exception:
+                logger.debug("classic help failed", exc_info=True)
+                return False
+
+
         match True:
             case _ if only_core:
                 if bool(self.config.get("rich_mode", True)) and await _send_help_pages(reply, [("Core", core_)]):
                     return
-                await utils.answer(
-                    message,
-                    (
-                        "<tg-emoji emoji-id=5438496463044752972>⭐️</tg-emoji>"
-                        + " {}\n <blockquote expandable>{}</blockquote><blockquote expandable>{}</blockquote>"
-                    ).format(
-                        reply,
-                        "".join(core_),
-                        (
-                            ""
-                            if self.lookup("LoaderMod").fully_loaded
-                            else f"\n\n{self.strings['partial_load']}"
-                        ),
-                    ),
-                    file=banner,
-                    invert_media=self.config["invert_media"],
-                    photo=banner_url_str,
-                    skip_rich=True,
-                )
+                if await _send_classic_help(reply, [("Core", core_)]):
+                    return
             case _ if only_loaded:
                 if bool(self.config.get("rich_mode", True)) and await _send_help_pages(reply, [("Loaded", plain_ + (no_commands_ if force else []))]):
                     return
-                await utils.answer(
-                    message,
-                    (
-                        "<tg-emoji emoji-id=5438496463044752972>⭐️</tg-emoji>"
-                        + " {}\n <blockquote expandable>{}</blockquote><blockquote expandable>{}</blockquote>"
-                    ).format(
-                        reply,
-                        "".join(plain_ + (no_commands_ if force else [])),
-                        (
-                            ""
-                            if self.lookup("LoaderMod").fully_loaded
-                            else f"\n\n{self.strings['partial_load']}"
-                        ),
-                    ),
-                    file=banner,
-                    invert_media=self.config["invert_media"],
-                    photo=banner_url_str,
-                    skip_rich=True,
-                )
+                if await _send_classic_help(reply, [("Loaded", plain_ + (no_commands_ if force else []))]):
+                    return
             case _:
                 if bool(self.config.get("rich_mode", True)) and await _send_help_pages(reply, [("Core", core_), ("Loaded", plain_ + (no_commands_ if force else []))]):
                     return
-                await utils.answer(
-                    message,
-                    (
-                        "<tg-emoji emoji-id=5438496463044752972>⭐️</tg-emoji>"
-                        + " {}\n <blockquote expandable>{}</blockquote><blockquote expandable>{}</blockquote><blockquote expandable>{}</blockquote>"
-                    ).format(
-                        reply,
-                        "".join(core_),
-                        "".join(plain_ + (no_commands_ if force else [])),
-                        (
-                            ""
-                            if self.lookup("LoaderMod").fully_loaded
-                            else f"\n\n{self.strings['partial_load']}"
-                        ),
-                    ),
-                    file=banner,
-                    invert_media=self.config["invert_media"],
-                    photo=banner_url_str,
-                    skip_rich=True,
-                )
+                if await _send_classic_help(reply, [("Core", core_), ("Loaded", plain_ + (no_commands_ if force else []))]):
+                    return
+
 
     @loader.command(
         ru_doc="| Ссылка на чат помощи",
