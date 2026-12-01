@@ -538,7 +538,7 @@ class Help(loader.Module):
                             description=self._plain_doc(
                                 inspect.getdoc(module), "Module help"
                             )[:80],
-                            thumbnail_url=(None if bool(self.config.get("rich_quote_media")) else burl),
+                            thumbnail_url=None,
                             reply_markup=close_mk,
                             silent=True,
                         )
@@ -786,83 +786,9 @@ class Help(loader.Module):
         reply = self.strings["all_header"].format(shown_count, hidden_count)
 
         # === Heroku 2.2 native Rich help (details sections) ===
-        if self.config.get("rich_mode", True):
-            try:
-                from .. import utils as _u
-                from .._internal import normalize_rich_html
 
-                banner_html = ""
-                bu = banner_url_str if "banner_url_str" in dir() else None
-                try:
-                    bu = str(self.config.get("banner_url") or "").strip() or None
-                except Exception:
-                    bu = None
-                if bu and str(bu).startswith(("http://", "https://")):
-                    _ext = str(bu).split("?", 1)[0].lower()
-                    if _ext.endswith((".mp4", ".webm", ".mov")):
-                        banner_html = f'<figure><video src="{bu}"/></figure>'
-                    else:
-                        banner_html = f'<figure><img src="{bu}"/></figure>'
-
-                icon = self.config.get("desc_icon") or ""
-                rich_message = banner_html + f"<p>{icon} {reply}</p>"
-                rich_core = "".join(f"<p>{item.strip()}</p>" for item in core_)
-                rich_modules = "".join(
-                    f"<p>{item.strip()}</p>"
-                    for item in plain_ + (no_commands_ if force else [])
-                )
-                if only_core:
-                    sections = [("Встроенные модули", rich_core)]
-                elif only_loaded:
-                    sections = [("Модули", rich_modules)]
-                else:
-                    sections = [("Встроенные модули", rich_core), ("Модули", rich_modules)]
-                rich_message += "".join(
-                    f"<details><summary>{title}</summary>{content}</details>"
-                    for title, content in sections
-                    if content
-                )
-                loader_mod = self.lookup("Loader") or self.lookup("LoaderMod")
-                if loader_mod and not getattr(loader_mod, "fully_loaded", True):
-                    rich_message += f"<p>{self.strings.get('partial_load', '')}</p>"
-                # via@ form with close when inline ready; native fallback without button
-                rich_message = normalize_rich_html(rich_message)
-                close_mk = [[{"text": "🔻 Закрыть", "action": "close", "style": "danger"}]]
-                sent = False
-                if getattr(self.inline, "init_complete", False):
-                    with contextlib.suppress(Exception):
-                        from ..utils.rich_api import markup_to_tg_rows, to_rich_compatible
-                        html = to_rich_compatible(
-                            rich_message
-                            + "\n"
-                            + (markup_to_tg_rows(close_mk, "") or "")
-                        )
-                        m = await self.inline.form(
-                            text=str(reply)[:200] or "Hikkari Help",
-                            message=message,
-                            rich_message=html,
-                            reply_markup=close_mk,
-                            silent=True,
-                        )
-                        sent = bool(m)
-                    if not sent:
-                        with contextlib.suppress(Exception):
-                            m = await self.inline.rich(
-                                message,
-                                rich_message,
-                                title="Hikkari Help",
-                                description=str(reply)[:80],
-                                reply_markup=close_mk,
-                                silent=True,
-                            )
-                            sent = bool(m)
-                if not sent:
-                    await _u.answer_with_media_fallback(
-                        message, rich_message=rich_message
-                    )
-                return
-            except Exception:
-                logger.exception("Heroku-style rich help failed, fallback")
+        # Rich path is handled below via _send_help_pages / _send_help_rich
+        # (early rich_mode block removed — wrong layout)
 
         async def _send_help_rich(text_header: str, sections: list[tuple[str, str]]) -> bool:
             """
@@ -899,7 +825,7 @@ class Help(loader.Module):
                             after = re.sub(r"<[^>]+>", "", after).strip().strip(" ()")
                             if after:
                                 cmds = after
-                        rows.append((name, cmds))
+                        rows.append((f"<code>{name}</code>", cmds))
                     return rows
 
                 def _details_block(title: str, rows: list[tuple[str, str]]) -> str:
@@ -939,8 +865,8 @@ class Help(loader.Module):
                             _fig = f'<figure><video src="{banner_url}"/></figure>'
                         else:
                             _fig = f'<figure><img src="{banner_url}"/></figure>'
-                        if bool(self.config.get("rich_quote_media")):
-                            _fig = "<blockquote>\n" + _fig + "\n</blockquote>"
+                        # Rich help: always quote banner (desired look)
+                        _fig = "<blockquote>\n" + _fig + "\n</blockquote>"
                         parts.append(_fig)
                     head = f"<h2>{text_header}</h2>"
                     # Header already has module count — only show page when multi-page
@@ -962,7 +888,7 @@ class Help(loader.Module):
                         full_html,
                         title="Hikkari Help",
                         description=text_header[:80],
-                        thumbnail_url=(None if bool(self.config.get("rich_quote_media")) else banner_url),
+                        thumbnail_url=None,
                         reply_markup=[[{"text": "🔻 Закрыть", "action": "close", "style": "danger"}]],
                         silent=True,
                         pages=None,
