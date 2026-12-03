@@ -683,7 +683,7 @@ async def answer(
                 )
             except Exception:
                 pass
-        return await _send_rich_message(
+        sent = await _send_rich_message(
             message,
             rich_message,
             reply_to=kwargs.pop("reply_to", None)
@@ -692,6 +692,10 @@ async def answer(
             reply_markup=reply_markup,
             silent=kwargs.pop("silent", None),
         )
+        if sent is not None:
+            return sent
+        # native rich unsupported (e.g. no Premium) — continue classic path
+        rich_message = None
 
     if reply_markup is not None:
         if not isinstance(reply_markup, (list, dict)):
