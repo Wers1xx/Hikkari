@@ -2028,7 +2028,11 @@ class UpdaterMod(loader.Module):
             try:
                 await self._client.edit_message(chat_id, message_id, msg)
             except Exception as e:
-                logger.warning("restart edit failed (%s), trying bot", e)
+                err = str(e)
+                if "MESSAGE_ID_INVALID" in err or "MessageIdInvalid" in err or "message ID is invalid" in err:
+                    logger.debug("restart edit skipped (msg gone/invalid), trying bot: %s", e)
+                else:
+                    logger.warning("restart edit failed (%s), trying bot", e)
                 bot = getattr(getattr(self, "inline", None), "bot", None)
                 if bot is not None:
                     with contextlib.suppress(Exception):

@@ -19,18 +19,14 @@ RUN apt-get update && apt-get install --no-install-recommends -y \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
 
-WORKDIR /data
-
-# Clone Hikkari (or use build context)
-ARG HIKKARI_REPO=https://github.com/Wers1xx/Hikkari.git
-ARG HIKKARI_REF=master
-RUN git clone --depth 1 --branch "${HIKKARI_REF}" "${HIKKARI_REPO}" /data/Hikkari
-
 WORKDIR /data/Hikkari
+
+# Local source (build context = /opt/Hikkari)
+COPY . /data/Hikkari
 
 RUN pip install --no-cache-dir --upgrade pip \
     && pip install --no-cache-dir -r requirements.txt \
-    && pip install --no-cache-dir "hikkaritl>=1.1.2" || true
+    && pip install --no-cache-dir "hikkaritl>=2.2.0" || pip install --no-cache-dir hikkaritl || true
 
 VOLUME ["/data/Hikkari/sessions", "/data/Hikkari"]
 
