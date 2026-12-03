@@ -365,9 +365,20 @@ async def _send_rich_message(
             buttons=reply_markup if reply_markup not in (None, [], [[]]) else None,
             silent=silent,
         )
-    except Exception:
-        _log.exception("send_rich_message failed")
-        raise
+    except Exception as e:
+        err = f"{type(e).__name__}: {e}"
+        if "RICH_MESSAGE_UNSUPPORTED" in err or "RICH_MESSAGE" in err:
+            # Premium gone / chat cannot receive native rich — silent fallback
+            me = getattr(message.client, "hikkari_me", None)
+            if me is not None:
+                try:
+                    me.premium = False
+                except Exception:
+                    pass
+            _log.debug("rich unsupported, fallback: %s", err)
+            return None
+        _log.debug("send_rich_message failed: %s", err)
+        return None
 
 
 async def _edit_rich_message(
