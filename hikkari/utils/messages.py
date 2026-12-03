@@ -622,6 +622,21 @@ async def answer(
     if isinstance(message, list) and message:
         message = message[0]
 
+    # Non-Premium: never leave custom-emoji tags in classic HTML (they show empty/broken)
+    try:
+        _me = getattr(getattr(message, "client", None), "hikkari_me", None)
+        _prem = bool(getattr(_me, "premium", False))
+        if not _prem and isinstance(response, str) and (
+            "<tg-emoji" in response or "<emoji" in response
+        ):
+            from .emoji_prem import strip_prem_emoji_html
+            response = strip_prem_emoji_html(response)
+        if not _prem and isinstance(rich_message, str) and rich_message:
+            from .emoji_prem import strip_prem_emoji_html
+            rich_message = strip_prem_emoji_html(rich_message)
+    except Exception:
+        pass
+
     if rich and rich_message is None:
         if not isinstance(response, str):
             raise TypeError("response must be a string when rich=True")

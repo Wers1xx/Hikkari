@@ -1148,9 +1148,9 @@ class UpdaterMod(loader.Module):
         msg_obj = await utils.answer(
             msg_obj,
             self.strings["restarting_caption"].format(
-                utils.get_platform_emoji()
-                if self._client.hikkari_me.premium
-                else "Hikkari"
+                utils.get_platform_emoji(premium=True)
+                if getattr(self._client.hikkari_me, "premium", False)
+                else "✨ Hikkari"
             ),
             skip_rich=True,
         )
@@ -2327,7 +2327,11 @@ class UpdaterMod(loader.Module):
     async def ubstop_func(self, call: Message | InlineCall):
         await utils.answer(
             call,
-            self.strings["ub_stop"].format(emoji=utils.get_platform_emoji()),
+            self.strings["ub_stop"].format(
+                emoji=utils.get_platform_emoji(
+                    premium=bool(getattr(self._client.hikkari_me, "premium", False))
+                )
+            ),
         )
 
         exit()
@@ -2344,9 +2348,9 @@ class UpdaterMod(loader.Module):
         await self.inline.form(
             message=message,
             text=self.strings["stop_ub_confirm"].format(
-                utils.get_platform_emoji()
-                if self.client.hikkari_me.premium
-                else "Hikkari"
+                utils.get_platform_emoji(premium=True)
+                if getattr(self.client.hikkari_me, "premium", False)
+                else "✨ Hikkari"
             ),
             reply_markup=[
                 [

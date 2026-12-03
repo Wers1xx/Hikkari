@@ -246,8 +246,8 @@ class HikkariInfoMod(loader.Module):
 
         return self.strings["info_message"].format(
                 (
-                    utils.get_platform_emoji()
-                    if self._client.hikkari_me.premium
+                    utils.get_platform_emoji(premium=True)
+                    if getattr(self._client.hikkari_me, "premium", False)
                     else "✨ Hikkari"
                 ),
                 me=me,

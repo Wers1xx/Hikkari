@@ -356,7 +356,7 @@ class InlineStuff(loader.Module):
                             if self._client.hikkari_me.premium is True
                             else "<emoji document_id=5283176512747507510>✨</emoji>"
                         ),
-                        utils.get_platform_emoji() if self._client.hikkari_me.premium is True else "Hikkari",
+                        utils.get_platform_emoji(premium=True) if getattr(self._client.hikkari_me, "premium", False) else "✨ Hikkari",
                     ),
                     reply_markup=self.inline.generate_markup(
                         markup_obj=[

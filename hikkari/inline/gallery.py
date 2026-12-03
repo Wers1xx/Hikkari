@@ -264,8 +264,8 @@ class Gallery(InlineUnit):
                     message.edit if message.out else message.respond
                 )(
                     (
-                        utils.get_platform_emoji()
-                        if self._client.hikkari_me.premium
+                        utils.get_platform_emoji(premium=True)
+                        if getattr(self._client.hikkari_me, "premium", False)
                         else "<emoji document_id=5283176512747507510>✨</emoji>"
                     )
                     + self.translator.getkey("inline.opening_gallery"),

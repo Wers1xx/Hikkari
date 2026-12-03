@@ -120,12 +120,10 @@ def get_named_platform_emoji() -> str:
             return "<emoji document_id=5427168083074628963>💎</emoji> "
 
 
-def get_platform_emoji() -> str:
-    """
-    Returns Hikkari brand custom emoji row (start / restart / banners).
-    :return: Emoji entity in string
-    """
-    # Fixed <emoji document_id=5283176512747507510>✨</emoji> set (replaces old 🪐 quartet)
+def get_platform_emoji(premium: bool = False) -> str:
+    """Brand mark for captions. Without Premium — one plain star (always visible)."""
+    if not premium:
+        return "✨"
     return (
         '<tg-emoji emoji-id="5343785308817236494">✨</tg-emoji>'
         '<tg-emoji emoji-id="5344055625468914277">✨</tg-emoji>'

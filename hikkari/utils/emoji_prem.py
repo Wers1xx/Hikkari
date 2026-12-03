@@ -200,3 +200,22 @@ def emoji_for_user_client(text: str) -> str:
         lambda m: f'<emoji document_id={m.group(1)}>{m.group(2)}</emoji>',
         text,
     )
+
+
+_STRIP_TG = re.compile(
+    r"<tg-emoji\b[^>]*>(.*?)</tg-emoji>",
+    re.I | re.S,
+)
+_STRIP_DOC = re.compile(
+    r"<emoji\b[^>]*document_id[^>]*>(.*?)</emoji>",
+    re.I | re.S,
+)
+
+
+def strip_prem_emoji_html(text: str) -> str:
+    """Replace premium emoji tags with their unicode fallback (for non-Premium)."""
+    if not text or not isinstance(text, str):
+        return text
+    text = _STRIP_TG.sub(lambda m: m.group(1) or "", text)
+    text = _STRIP_DOC.sub(lambda m: m.group(1) or "", text)
+    return text

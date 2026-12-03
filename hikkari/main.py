@@ -1193,8 +1193,8 @@ class Hikkari:
                     "<b>Prefix:</b> <code>{}</code>"
                 ).format(
                     (
-                        utils.get_platform_emoji()
-                        if client.hikkari_me.premium is True
+                        utils.get_platform_emoji(premium=True)
+                        if getattr(client.hikkari_me, "premium", False) is True
                         else "✨ Hikkari"
                     ),
                     ".".join(list(map(str, list(__version__)))),

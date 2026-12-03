@@ -431,9 +431,9 @@ class CoreMod(loader.Module):
             message,
             self.strings["hikkari"].format(
                 (
-                    utils.get_platform_emoji()
-                    if self._client.hikkari_me.premium
-                    else "✨ <b>Hikkari userbot</b>"
+                    utils.get_platform_emoji(premium=True)
+                    if getattr(self._client.hikkari_me, "premium", False)
+                    else "✨ <b>Hikkari</b>"
                 ),
                 *version.__version__,
                 utils.get_commit_url(),
