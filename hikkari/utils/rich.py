@@ -43,6 +43,10 @@ def is_rich_enabled(db: Any = None) -> bool:
             ("TestMod", "rich_mode"),
             ("HikkariInfo", "rich_mode"),
             ("HikkariInfoMod", "rich_mode"),
+            ("HikkariFind", "rich_mode"),
+            ("HikkariFindMod", "rich_mode"),
+            ("Tester", "rich_mode"),
+            ("Test", "rich_mode"),
         ):
             with contextlib.suppress(Exception):
                 val = db.get(mod, key, None)

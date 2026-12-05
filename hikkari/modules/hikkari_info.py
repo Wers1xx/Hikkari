@@ -67,12 +67,14 @@ class HikkariInfoMod(loader.Module):
             loader.ConfigValue(
                 "rich_mode",
                 False,
-                lambda: "Show .info as Rich message (Premium) — off by default (classic Heroku-style)",
+                lambda: "Show .info as Rich (Premium or inline)",
                 validator=loader.validators.Boolean(),
+                on_change=lambda: self._sync_rich_flag(),
             ),
 
             loader.ConfigValue(
                 "custom_message",
+                "",
                 doc=lambda: self.strings["_cfg_cst_msg"]
                 + "\nPlaceholders: {ping}, {uptime}, {version}, {build}, {owner}, …",
                 validator=loader.validators.String(max_len=32000),

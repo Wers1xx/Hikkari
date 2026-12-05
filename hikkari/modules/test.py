@@ -129,8 +129,9 @@ class TestMod(loader.Module):
             loader.ConfigValue(
                 "rich_mode",
                 True,
-                lambda: "Show .ping as Rich message (Premium)",
+                lambda: "Show .ping as Rich (Premium or inline)",
                 validator=loader.validators.Boolean(),
+                on_change=lambda: self._sync_rich_flag(),
             ),
             loader.ConfigValue(
                 "banner_url",
@@ -716,6 +717,17 @@ class TestMod(loader.Module):
             logger.warning("usinfo rich failed", exc_info=True)
 
         await utils.answer(message, text, skip_rich=True)
+
+    def _sync_rich_flag(self):
+        try:
+            on = bool(self.config.get("rich_mode"))
+            self._db.set("hikkari.rich", "enabled", on)
+            conf = self._db.get(self.__class__.__name__, "config", {}) or {}
+            if isinstance(conf, dict):
+                conf["rich_mode"] = on
+                self._db.set(self.__class__.__name__, "config", conf)
+        except Exception:
+            pass
 
     async def client_ready(self):
         self._content_channel_id = await utils.wait_for_content_channel(self._db)

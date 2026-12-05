@@ -102,10 +102,23 @@ class Help(loader.Module):
             loader.ConfigValue(
                 "rich_mode",
                 True,
-                lambda: "Use Telegram Rich messages for .help (Premium)",
+                lambda: "Rich .help via Premium or inline Bot API",
                 validator=loader.validators.Boolean(),
+                on_change=lambda: self._sync_rich_flag(),
             ),
         )
+
+    def _sync_rich_flag(self):
+        try:
+            on = bool(self.config.get("rich_mode"))
+            self._db.set("hikkari.rich", "enabled", on)
+            self._db.set("Help", "rich_mode", on)
+            conf = self._db.get(self.__class__.__name__, "config", {}) or {}
+            if isinstance(conf, dict):
+                conf["rich_mode"] = on
+                self._db.set(self.__class__.__name__, "config", conf)
+        except Exception:
+            pass
 
     async def client_ready(self):
         # Overwrite stale Help config from old installs (▪️ / 🪐)
@@ -802,12 +815,10 @@ class Help(loader.Module):
                 if not bool(self.config.get("rich_mode", True)):
                     logger.info("help rich skipped: Help rich_mode off")
                     return False
-                if not can_use_rich(self._client, self._db):
-                    logger.info("help rich skipped: global rich off or no Premium")
-                    return False
                 if not getattr(self.inline, "init_complete", False):
                     logger.info("help rich skipped: inline bot not ready")
                     return False
+                # Native Premium rich preferred; without Premium still use inline Bot API form
 
                 banner_url = pick_banner_url(self.config.get("banner_url"))
                 RICH_LIMIT = 28000  # under Bot API rich max 32768
@@ -1034,45 +1045,95 @@ class Help(loader.Module):
                 if len(plain_approx) <= TG_LIMIT:
                     return False
 
-                # Over limit → paginated inline form
-                per_page = 12
-                total_pages = max(1, (len(entries) + per_page - 1) // per_page)
+                # Over limit → pack by ~3900 chars, keep Core/Loaded blockquotes
+                LIMIT = 3900
+
+                def build_pages():
+                    pages = []
+                    cur_parts = [text_header]
+                    cur_len = len(re.sub(r"<[^>]+>", "", text_header))
+                    cur_sec = None
+                    sec_buf = []
+
+                    def flush_sec():
+                        nonlocal cur_parts, cur_len, sec_buf, cur_sec
+                        if not sec_buf:
+                            return
+                        body = "\n".join(sec_buf)
+                        chunk = f"<blockquote><b>{cur_sec or ''}</b>\n{body}</blockquote>"
+                        plain = len(re.sub(r"<[^>]+>", "", chunk))
+                        if cur_len + plain > LIMIT and len(cur_parts) > 1:
+                            pages.append("\n".join(cur_parts))
+                            cur_parts = [f"{text_header}\n<i>…</i>", chunk]
+                            cur_len = len(re.sub(r"<[^>]+>", "", "\n".join(cur_parts)))
+                        else:
+                            cur_parts.append(chunk)
+                            cur_len += plain
+                        sec_buf = []
+
+                    for sec, ln in entries:
+                        if cur_sec is None:
+                            cur_sec = sec
+                        if sec != cur_sec:
+                            flush_sec()
+                            cur_sec = sec
+                        # line alone might exceed — still append
+                        trial = sec_buf + [ln]
+                        trial_body = "\n".join(trial)
+                        trial_chunk = f"<blockquote><b>{sec}</b>\n{trial_body}</blockquote>"
+                        trial_plain = len(re.sub(r"<[^>]+>", "", trial_chunk))
+                        if sec_buf and cur_len + trial_plain > LIMIT:
+                            flush_sec()
+                            cur_sec = sec
+                            if cur_len > len(re.sub(r"<[^>]+>", "", text_header)) + 10:
+                                pages.append("\n".join(cur_parts))
+                                cur_parts = [f"{text_header}\n<i>…</i>"]
+                                cur_len = len(re.sub(r"<[^>]+>", "", cur_parts[0]))
+                        sec_buf.append(ln)
+                    flush_sec()
+                    if len(cur_parts) > 1 or (cur_parts and cur_parts[0] != text_header):
+                        pages.append("\n".join(cur_parts))
+                    if not pages:
+                        pages = [text_header]
+                    return pages
+
+                pages = build_pages()
+                total_pages = len(pages)
 
                 def page_text(page: int) -> str:
                     page = max(0, min(page, total_pages - 1))
-                    chunk = entries[page * per_page : (page + 1) * per_page]
-                    body = "\n".join(ln for _, ln in chunk)
-                    return (
-                        f"{text_header}\n"
-                        f"<i>{page + 1}/{total_pages}</i>\n"
-                        f"<blockquote>{body}</blockquote>"
-                    )
+                    return pages[page]
 
                 async def goto(call, page: int):
                     page = max(0, min(page, total_pages - 1))
                     btns = []
-                    nav = []
-                    if page > 0:
-                        nav.append({"text": "◀️", "callback": goto, "args": (page - 1,)})
-                    nav.append({"text": f"{page + 1}/{total_pages}", "data": "noop"})
-                    if page < total_pages - 1:
-                        nav.append({"text": "▶️", "callback": goto, "args": (page + 1,)})
-                    btns.append(nav)
-                    btns.append([{"text": "🔻 Close", "action": "close", "style": "danger"}])
+                    row = []
+                    for i in range(total_pages):
+                        label = f"·{i+1}·" if i == page else str(i + 1)
+                        row.append({"text": label, "callback": goto, "args": (i,)})
+                        if len(row) >= 8:
+                            btns.append(row)
+                            row = []
+                    if row:
+                        btns.append(row)
+                    btns.append([{"text": "❌", "action": "close", "style": "danger"}])
                     await call.edit(page_text(page), reply_markup=btns)
 
-                if not getattr(self.inline, "init_complete", False):
-                    return False
-
                 first_btns = []
-                nav = [{"text": f"1/{total_pages}", "data": "noop"}]
-                if total_pages > 1:
-                    nav.append({"text": "▶️", "callback": goto, "args": (1,)})
-                first_btns.append(nav)
-                first_btns.append([{"text": "🔻 Close", "action": "close", "style": "danger"}])
+                row = []
+                for i in range(total_pages):
+                    label = f"·{i+1}·" if i == 0 else str(i + 1)
+                    row.append({"text": label, "callback": goto, "args": (i,)})
+                    if len(row) >= 8:
+                        first_btns.append(row)
+                        row = []
+                if row:
+                    first_btns.append(row)
+                first_btns.append([{"text": "❌", "action": "close", "style": "danger"}])
+
                 await self.inline.form(
                     page_text(0),
-                    message=message if message.out else utils.get_chat_id(message),
+                    message,
                     reply_markup=first_btns,
                     silent=True,
                 )

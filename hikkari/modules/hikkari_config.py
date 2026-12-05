@@ -2027,6 +2027,18 @@ class HikkariConfigMod(loader.Module):
 
             updates.append((option, self._get_value(mod, option)))
 
+        # Live-apply module hooks (e.g. Settings.rich_mode)
+        try:
+            cb = getattr(instance, "on_config_change", None)
+            if callable(cb):
+                import inspect
+                if inspect.iscoroutinefunction(cb):
+                    await cb()
+                else:
+                    cb()
+        except Exception:
+            pass
+
         lines = []
         for option, value in updates:
             lines.append(

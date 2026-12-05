@@ -107,8 +107,15 @@ class HikkariFindMod(loader.Module):
     def __init__(self):
         self.config = loader.ModuleConfig(
             loader.ConfigValue(
+                "rich_mode",
+                True,
+                lambda: "Rich forms for search results (Premium or inline)",
+                validator=loader.validators.Boolean(),
+                on_change=lambda: self._sync_rich_flag(),
+            ),
+            loader.ConfigValue(
                 "banner_url",
-                "",
+                "https://raw.githubusercontent.com/Wers1xx/Hikkari/master/assets/banner.png",
                 lambda: "Banner URL for find result form (Rich/classic)",
                 validator=loader.validators.String(),
             ),
@@ -128,6 +135,17 @@ class HikkariFindMod(loader.Module):
         self._index: list[dict] = []
         self._index_ts: float = 0.0
         self._install_lock = asyncio.Lock()
+
+    def _sync_rich_flag(self):
+        try:
+            on = bool(self.config.get("rich_mode"))
+            self._db.set("hikkari.rich", "enabled", on)
+            conf = self._db.get(self.__class__.__name__, "config", {}) or {}
+            if isinstance(conf, dict):
+                conf["rich_mode"] = on
+                self._db.set(self.__class__.__name__, "config", conf)
+        except Exception:
+            pass
 
 
     async def _load_index(self, force: bool = False) -> list[dict]:
