@@ -111,13 +111,21 @@ class Utils(InlineUnit):
         for row in map_:
             for button in row:
                 if not isinstance(button, dict):
-                    logger.error(
-                        "Button %s is not a `dict`, but `%s` in %s",
-                        button,
-                        type(button),
-                        map_,
-                    )
-                    return None
+                    # try convert objects with to_dict
+                    try:
+                        if hasattr(button, "to_dict"):
+                            button = self._normalize_button_dict(button.to_dict())
+                        elif hasattr(button, "to_python"):
+                            button = self._normalize_button_dict(button.to_python())
+                    except Exception:
+                        button = None
+                    if not isinstance(button, dict):
+                        logger.error(
+                            "Button %s is not a `dict`, but `%s` — skip",
+                            button,
+                            type(button),
+                        )
+                        continue
 
                 if "callback" not in button:
                     if button.get("action") == "close":
@@ -221,8 +229,12 @@ class Utils(InlineUnit):
                                     ),
                                 }
 
-                        case _ if "data" in button:
-                            btn_kwargs["data"] = button["data"]
+                        case _ if "data" in button or "callback_data" in button:
+                            raw = button.get("data", button.get("callback_data"))
+                            if isinstance(raw, bytes):
+                                btn_kwargs["data"] = raw
+                            else:
+                                btn_kwargs["data"] = str(raw) if raw is not None else "0"
 
                         case _ if "web_app" in button:
                             btn_kwargs["web_app"] = button["web_app"]
@@ -255,14 +267,13 @@ class Utils(InlineUnit):
 
                 except KeyError:
                     logger.exception(
-                        "Error while forming markup! Probably, you "
-                        "passed wrong type combination for button. "
-                        "Contact developer of module."
+                        "Error while forming markup! Skipping broken button. %s",
+                        button,
                     )
-                    return None
+                    continue
                 except Exception as e:
-                    logger.exception(f"Unexpected error creating button: {e}")
-                    return None
+                    logger.exception("Unexpected error creating button (skip): %s", e)
+                    continue
 
             markup.append(line)
 
@@ -558,15 +569,84 @@ class Utils(InlineUnit):
     def _normalize_markup(
         self: "InlineManager", reply_markup: HikkariReplyMarkup
     ) -> list[list[dict[str, typing.Any]]]:
+        """Normalize any common markup shape into list[list[dict]].
+
+        Supports:
+        - Hikka: [[{text, callback}, ...], ...]
+        - Hikka flat: [{text, callback}, ...]
+        - Bot API: {"inline_keyboard": [[{text, callback_data}, ...]]}
+        - single button dict
+        """
+        if reply_markup is None:
+            return []
+
+        # Bot API / aiogram keyboard object
+        if not isinstance(reply_markup, (list, dict)):
+            for attr in ("inline_keyboard", "keyboard", "to_python", "to_dict"):
+                if hasattr(reply_markup, attr):
+                    try:
+                        val = getattr(reply_markup, attr)
+                        reply_markup = val() if callable(val) else val
+                        break
+                    except Exception:
+                        pass
+
         if isinstance(reply_markup, dict):
-            return [[reply_markup]]
+            if "inline_keyboard" in reply_markup:
+                reply_markup = reply_markup.get("inline_keyboard") or []
+            elif "keyboard" in reply_markup and not (
+                "text" in reply_markup
+                or "callback" in reply_markup
+                or "data" in reply_markup
+                or "callback_data" in reply_markup
+                or "url" in reply_markup
+                or "action" in reply_markup
+            ):
+                reply_markup = reply_markup.get("keyboard") or []
+            else:
+                # single button
+                return [[self._normalize_button_dict(reply_markup)]]
 
-        if isinstance(reply_markup, list) and any(
-            isinstance(i, dict) for i in reply_markup
+        if not isinstance(reply_markup, list):
+            return []
+
+        # flat list of buttons -> one row
+        if reply_markup and any(isinstance(i, dict) for i in reply_markup) and not any(
+            isinstance(i, (list, tuple)) for i in reply_markup
         ):
-            return [reply_markup]
+            return [[self._normalize_button_dict(b) if isinstance(b, dict) else b for b in reply_markup]]
 
-        return reply_markup
+        rows = []
+        for row in reply_markup:
+            if isinstance(row, dict):
+                rows.append([self._normalize_button_dict(row)])
+            elif isinstance(row, (list, tuple)):
+                rows.append([
+                    self._normalize_button_dict(b) if isinstance(b, dict) else b
+                    for b in row
+                ])
+            else:
+                # unknown cell — skip
+                continue
+        return rows
+
+    def _normalize_button_dict(self, button: dict) -> dict:
+        """Map Bot API / mixed keys onto Hikka button dict."""
+        if not isinstance(button, dict):
+            return button
+        b = dict(button)
+        # callback_data -> data (Bot API)
+        if "callback_data" in b and "data" not in b and "callback" not in b:
+            b["data"] = b.pop("callback_data")
+        elif "callback_data" in b and "data" not in b:
+            b["data"] = b.get("callback_data")
+        # icon_custom_emoji_id already handled later
+        if "icon_custom_emoji_id" in b and "emoji_id" not in b:
+            b["emoji_id"] = b["icon_custom_emoji_id"]
+        # open_url alias
+        if "open_url" in b and "url" not in b:
+            b["url"] = b["open_url"]
+        return b
 
 
     def _clip_inline_text(
@@ -1336,6 +1416,7 @@ class Utils(InlineUnit):
                 or "callback" in button
                 or "input" in button
                 or "data" in button
+                or "callback_data" in button
                 or "action" in button
                 or "copy" in button
                 or "web_app" in button
