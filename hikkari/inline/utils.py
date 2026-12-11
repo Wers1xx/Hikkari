@@ -277,6 +277,14 @@ class Utils(InlineUnit):
 
             markup.append(line)
 
+        # Persist mutated buttons (with _callback_data) so Bot API keyboard path
+        # can see them. _normalize_markup may return new dict copies.
+        if isinstance(markup_obj, str) and markup_obj in getattr(self, "_units", {}):
+            try:
+                self._units[markup_obj]["buttons"] = map_
+            except Exception:
+                pass
+
         return markup
 
     generate_markup = _generate_markup
@@ -336,12 +344,17 @@ class Utils(InlineUnit):
                     item["switch_inline_query"] = button["switch_inline_query"]
                 elif "copy" in button:
                     item["copy_text"] = {"text": button["copy"]}
+                elif button.get("action") == "close":
+                    # close without prior generate_markup — use stable token
+                    cd = button.get("_callback_data") or f"close/{utils.rand(12)}"
+                    button["_callback_data"] = cd
+                    item["callback_data"] = str(cd)
                 else:
-                    # ensure callback setup ran
-                    if "callback" in button and "_callback_data" not in button:
-                        continue
                     if button.get("_callback_data"):
                         item["callback_data"] = str(button["_callback_data"])
+                    elif "callback" in button:
+                        # last resort: should not happen after generate_markup
+                        continue
                     else:
                         continue
                 krow.append(item)
@@ -604,8 +617,9 @@ class Utils(InlineUnit):
             ):
                 reply_markup = reply_markup.get("keyboard") or []
             else:
-                # single button
-                return [[self._normalize_button_dict(reply_markup)]]
+                # single button — keep same object
+                self._normalize_button_dict(reply_markup, inplace=True)
+                return [[reply_markup]]
 
         if not isinstance(reply_markup, list):
             return []
@@ -614,36 +628,42 @@ class Utils(InlineUnit):
         if reply_markup and any(isinstance(i, dict) for i in reply_markup) and not any(
             isinstance(i, (list, tuple)) for i in reply_markup
         ):
-            return [[self._normalize_button_dict(b) if isinstance(b, dict) else b for b in reply_markup]]
+            for b in reply_markup:
+                if isinstance(b, dict):
+                    self._normalize_button_dict(b, inplace=True)
+            return [list(reply_markup)]
 
         rows = []
         for row in reply_markup:
             if isinstance(row, dict):
-                rows.append([self._normalize_button_dict(row)])
+                # mutate aliases in place, keep same object
+                self._normalize_button_dict(row, inplace=True)
+                rows.append([row])
             elif isinstance(row, (list, tuple)):
-                rows.append([
-                    self._normalize_button_dict(b) if isinstance(b, dict) else b
-                    for b in row
-                ])
+                new_row = []
+                for b in row:
+                    if isinstance(b, dict):
+                        self._normalize_button_dict(b, inplace=True)
+                        new_row.append(b)
+                    else:
+                        new_row.append(b)
+                rows.append(new_row)
             else:
-                # unknown cell — skip
                 continue
         return rows
 
-    def _normalize_button_dict(self, button: dict) -> dict:
+    def _normalize_button_dict(self, button: dict, inplace: bool = False) -> dict:
         """Map Bot API / mixed keys onto Hikka button dict."""
         if not isinstance(button, dict):
             return button
-        b = dict(button)
+        b = button if inplace else dict(button)
         # callback_data -> data (Bot API)
         if "callback_data" in b and "data" not in b and "callback" not in b:
             b["data"] = b.pop("callback_data")
         elif "callback_data" in b and "data" not in b:
             b["data"] = b.get("callback_data")
-        # icon_custom_emoji_id already handled later
         if "icon_custom_emoji_id" in b and "emoji_id" not in b:
             b["emoji_id"] = b["icon_custom_emoji_id"]
-        # open_url alias
         if "open_url" in b and "url" not in b:
             b["url"] = b["open_url"]
         return b
