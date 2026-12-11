@@ -984,16 +984,14 @@ class Form(InlineUnit):
                 try:
                     from ..utils.rich_api import markup_to_tg_rows
                     import re as _re
-                    html = _re.sub(
-                        r"<tg-button-row\b[^>]*>.*?</tg-button-row>",
-                        "",
-                        html,
-                        flags=_re.I | _re.S,
-                    )
+                    # Keep module-authored <tg-button*> (OpenDota / external modules).
+                    # Do NOT strip existing rows — that killed pagination in rich forms.
                     _mk = form.get("buttons") or []
-                    _btn_html = markup_to_tg_rows(_mk, uid or "")
-                    if _btn_html:
-                        html = str(html).rstrip() + "\n" + _btn_html
+                    _has_tg = "<tg-button" in (str(html) or "").lower()
+                    if not _has_tg:
+                        _btn_html = markup_to_tg_rows(_mk, uid or "")
+                        if _btn_html:
+                            html = str(html).rstrip() + "\n" + _btn_html
                     form["rich_html"] = html
                 except Exception:
                     logger.debug("rich re-embed buttons failed", exc_info=True)
@@ -1121,26 +1119,22 @@ class Form(InlineUnit):
                         )
 
                     uid = form.get("uid")
-                    btns = None
                     with contextlib.suppress(Exception):
-                        btns = self.generate_markup(uid)
-
+                        if uid:
+                            self.generate_markup(uid)
                     try:
                         from ..utils.rich_api import markup_to_tg_rows
-                        import re as _re
-                        rich_value = _re.sub(
-                            r"<tg-button-row\b[^>]*>.*?</tg-button-row>",
-                            "",
-                            str(rich_value),
-                            flags=_re.I | _re.S,
-                        )
+                        # Preserve module-authored tg-buttons (OpenDota pagination etc.)
                         _mk = form.get("buttons") or []
-                        _btn_html = markup_to_tg_rows(_mk, uid or "")
-                        if _btn_html:
-                            rich_value = str(rich_value).rstrip() + "\n" + _btn_html
+                        _has_tg = "<tg-button" in (str(rich_value) or "").lower()
+                        if not _has_tg:
+                            _btn_html = markup_to_tg_rows(_mk, uid or "")
+                            if _btn_html:
+                                rich_value = str(rich_value).rstrip() + "\n" + _btn_html
                     except Exception:
                         logger.debug(
-                            "embed tg-buttons into rich form failed", exc_info=True
+                            "embed tg-buttons into rich form failed",
+                            exc_info=True,
                         )
 
                     thumb = None
