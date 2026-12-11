@@ -276,6 +276,9 @@ def patched_import(name: str, *args, **kwargs):
                 return native_import(name, *args, **kwargs)
             case s if s.startswith("hikkalls"):
                 return native_import(name, *args, **kwargs)
+            case s if s == "heroku" or s.startswith("heroku."):
+                # Heroku-only modules: `from heroku import loader, utils` etc.
+                return native_import("hikkari" + name[6:], *args, **kwargs)
             case s if s.startswith("hikka"):
                 # hikka.* → hikkari.*  (legacy modules)
                 return native_import("hikkari" + name[5:], *args, **kwargs)
@@ -326,8 +329,11 @@ _ensure_tl_aliases()
 
 
 def _ensure_aiogram_shim():
-    """Hikka TagAll etc. import aiogram.Bot; Hikkari uses TelethonBot.
-    Provide minimal Bot.set_instance so modules load without aiogram package.
+    """Hikkari uses its own Bot API client, not aiogram.
+
+    Heroku/Hikka modules still do `from aiogram.types import BufferedInputFile`,
+    `from aiogram import Bot` etc. Provide light stand-ins so they import; the
+    bot wrapper (`self.inline.bot`) understands them (`.data` / `.filename`).
     """
     if "aiogram" in sys.modules:
         return
@@ -336,6 +342,8 @@ def _ensure_aiogram_shim():
         return
     except Exception:
         pass
+
+    import types as _t
 
     class _Bot:
         _instance = None
@@ -352,15 +360,76 @@ def _ensure_aiogram_shim():
         def __init__(self, *a, **k):
             pass
 
-    class _AiogramMod:
-        Bot = _Bot
+    class _InputFile:
+        def __init__(self, data=b"", filename=None, path=None, **_):
+            self.data = data
+            self.filename = filename or (os.path.basename(path) if path else "file")
+            self.path = path
 
-    sys.modules.setdefault("aiogram", _AiogramMod())
-    sys.modules.setdefault("aiogram.bot", type(sys)("aiogram.bot"))
-    try:
-        sys.modules["aiogram.bot"].Bot = _Bot
-    except Exception:
-        pass
+        def read(self, *a, **k):
+            if self.data:
+                return self.data
+            if self.path:
+                with open(self.path, "rb") as fh:
+                    return fh.read()
+            return b""
+
+    class BufferedInputFile(_InputFile):
+        def __init__(self, file=b"", filename="file", **kw):
+            super().__init__(
+                data=file if isinstance(file, (bytes, bytearray)) else b"",
+                filename=filename,
+                **kw,
+            )
+
+        @classmethod
+        def from_file(cls, path, filename=None, **_):
+            with open(path, "rb") as fh:
+                return cls(fh.read(), filename or os.path.basename(path))
+
+    class FSInputFile(_InputFile):
+        def __init__(self, path, filename=None, **_):
+            with open(path, "rb") as fh:
+                data = fh.read()
+            super().__init__(data=data, filename=filename or os.path.basename(path), path=path)
+
+    class URLInputFile(_InputFile):
+        def __init__(self, url, filename=None, **_):
+            super().__init__(data=b"", filename=filename or "file")
+            self.url = url
+
+    def _stub_getattr(mod_name):
+        cache = {}
+
+        def __getattr__(name):
+            if name.startswith("__"):
+                raise AttributeError(name)
+            if name not in cache:
+                cache[name] = type(name, (), {"__init__": lambda self, *a, **k: None})
+            return cache[name]
+
+        return __getattr__
+
+    def _mod(name, **attrs):
+        m = _t.ModuleType(name)
+        m.__path__ = []  # behave like a package
+        m.__dict__.update(attrs)
+        m.__getattr__ = _stub_getattr(name)
+        sys.modules[name] = m
+        return m
+
+    root = _mod("aiogram", Bot=_Bot)
+    _mod("aiogram.bot", Bot=_Bot)
+    types_mod = _mod(
+        "aiogram.types",
+        BufferedInputFile=BufferedInputFile,
+        FSInputFile=FSInputFile,
+        URLInputFile=URLInputFile,
+        InputFile=_InputFile,
+    )
+    for sub in ("exceptions", "enums", "filters", "utils", "client", "fsm", "methods"):
+        _mod(f"aiogram.{sub}")
+    root.types = types_mod
 
 
 _ensure_aiogram_shim()
@@ -1810,3 +1879,25 @@ class Modules:
                 )
 
         return True
+
+
+def _ensure_heroku_aliases():
+    """`sys.modules.get("heroku")` / `import heroku.xxx` for Heroku-only modules."""
+    pkg = sys.modules.get("hikkari")
+    if pkg is None:
+        return
+    for alias in ("heroku", "hikka"):
+        sys.modules.setdefault(alias, pkg)
+    for sub in (
+        "loader", "types", "utils", "inline", "inline.types", "database",
+        "security", "translations", "validators", "main", "version",
+    ):
+        full = f"hikkari.{sub}"
+        mod = sys.modules.get(full)
+        if mod is None:
+            continue
+        for alias in ("heroku", "hikka"):
+            sys.modules.setdefault(f"{alias}.{sub}", mod)
+
+
+_ensure_heroku_aliases()

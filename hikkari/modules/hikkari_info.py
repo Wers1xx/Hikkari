@@ -367,8 +367,10 @@ class HikkariInfoMod(loader.Module):
         data["banner_url"] = burl or ""
 
         # Live flag: Settings / global rich_mode + Premium (no restart)
-        from ..utils.rich import can_use_rich
-        use_rich = can_use_rich(self._client, getattr(self, "_db", None))
+        from ..utils.rich import can_use_rich_any
+        use_rich = can_use_rich_any(
+            self._client, getattr(self, "_db", None), self.config
+        )
 
         if use_rich:
             tmpl = None

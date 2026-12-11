@@ -438,7 +438,7 @@ class Help(loader.Module):
 
         # Rich single-module help (same card as loader)
         try:
-            from ..utils.rich import can_use_rich
+            from ..utils.rich import can_use_rich_any as can_use_rich
             from ..utils.rich_api import (
                 html_table,
                 pick_banner_url,
@@ -449,7 +449,7 @@ class Help(loader.Module):
             )
             import html as html_mod
 
-            if can_use_rich(self._client, self._db):
+            if can_use_rich(self._client, self._db, self.config):
                 undoc = self._plain_doc(self.strings.get("undoc"), "—")
                 rows = []
                 for name, fun in list(commands.items())[:50]:

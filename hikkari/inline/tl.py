@@ -494,6 +494,9 @@ class TelethonBot:
         """Send bot PM message. On ReplyMarkupInvalidError — retry without buttons."""
         import logging as _logging
         _log = _logging.getLogger(__name__)
+        # Telethon-style `buttons=` (used by Heroku modules) is an alias of reply_markup
+        if reply_markup is None and kwargs.get("buttons") is not None:
+            reply_markup = kwargs.get("buttons")
         buttons = self._build_reply_markup(reply_markup) if reply_markup is not None else None
         message_thread_id = await self._coerce_reply_target(message_thread_id)
         if "reply_to" in kwargs:

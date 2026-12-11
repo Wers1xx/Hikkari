@@ -324,6 +324,60 @@ def markup_to_tg_rows(markup: list, unit_id: str = "") -> str:
 
 
 
+_TG_ROW_RE = re.compile(r"<tg-button-row\b[^>]*>.*?</tg-button-row>", re.I | re.S)
+_TG_BTN_TEXT_RE = re.compile(r"<tg-button\b[^>]*>(.*?)</tg-button>", re.I | re.S)
+
+
+def _row_texts(row_html: str) -> tuple:
+    import html as _h
+
+    out = []
+    for m in _TG_BTN_TEXT_RE.finditer(row_html):
+        s = re.sub(r"<[^>]+>", "", m.group(1))
+        out.append(re.sub(r"\s+", " ", _h.unescape(s)).strip())
+    return tuple(out)
+
+
+def merge_button_rows(html: str, markup: list, unit_id: str = "") -> str:
+    """
+    Put real (registered) markup buttons into Rich HTML without duplicates.
+
+    - a row already in `html` with the same button labels is REPLACED by the
+      generated one (so it gets a working callback instead of `noop`);
+    - module-authored rows with other labels are kept as is;
+    - rows missing from `html` are appended.
+    Call after `generate_markup()` so `_callback_data` exists.
+    """
+    if not isinstance(html, str) or not markup:
+        return html
+    gen_rows = []
+    for row in markup:
+        r = markup_to_tg_rows([row if isinstance(row, (list, tuple)) else [row]], unit_id)
+        if r:
+            gen_rows.append(r)
+    if not gen_rows:
+        return html
+    # If the module ships its own <tg-button> rows it manages the keyboard itself:
+    # only swap placeholder rows for registered ones, never append extra rows
+    # (e.g. a hidden "\u00ad" button used to keep the form alive).
+    append_missing = "<tg-button" not in html.lower()
+    for g in gen_rows:
+        key = _row_texts(g)
+        replaced = False
+
+        def _sub(m: re.Match) -> str:
+            nonlocal replaced
+            if not replaced and _row_texts(m.group(0)) == key:
+                replaced = True
+                return g
+            return m.group(0)
+
+        html = _TG_ROW_RE.sub(_sub, html)
+        if not replaced and append_missing:
+            html = html.rstrip() + "\n" + g
+    return html
+
+
 def to_rich_compatible(html: str) -> str:
     """Normalize classic / Heroku-style HTML to official Rich HTML tags."""
     if not html or not isinstance(html, str):

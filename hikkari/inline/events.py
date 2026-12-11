@@ -815,7 +815,15 @@ class Events(InlineUnit):
                 return
 
         for func in self._allmodules.callback_handlers.values():
-            if await self.check_inline_security(func=func, user=user_id):
+            _sec_ok = await self.check_inline_security(func=func, user=user_id)
+            if not _sec_ok:
+                logger.debug(
+                    "callback_handler %s skipped by security for user %s (data=%r)",
+                    getattr(func, "__qualname__", func),
+                    user_id,
+                    call_data,
+                )
+            if _sec_ok:
                 try:
                     await func(
                         (InlineCall if (getattr(call, "via_inline", False) or getattr(call, "inline_message_id", None)) else BotInlineCall)(

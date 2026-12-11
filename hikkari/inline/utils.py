@@ -296,6 +296,10 @@ class Utils(InlineUnit):
         """
         if not markup_obj:
             return None
+        # Make sure callback buttons got `_callback_data` and handlers are registered,
+        # otherwise they are silently dropped below (buttons "disappear").
+        with contextlib.suppress(Exception):
+            self._generate_markup(markup_obj)
         if isinstance(markup_obj, str):
             unit = self._units.get(markup_obj) or {}
             map_ = unit.get("buttons") or []
@@ -790,15 +794,36 @@ class Utils(InlineUnit):
         # If `text` is provided without rich_message — do NOT reuse stale rich HTML
         # (that left config pages stuck on "choose category" with new buttons).
         rm = None
+        _u_rich = self._units.get(unit_id) if unit_id and unit_id in self._units else None
+        _is_rich_unit = bool(
+            _u_rich
+            and (
+                _u_rich.get("type") == "rich"
+                or _u_rich.get("rich_message") is not None
+                or _u_rich.get("rich_html") is not None
+            )
+        )
         if rich_message is not None:
             rm = rich_message
-        elif (
-            text is None
-            and unit_id
-            and unit_id in self._units
-            and self._units[unit_id].get("rich_message") is not None
-        ):
-            rm = self._units[unit_id].get("rich_message")
+        elif _is_rich_unit and text is None and photo is None and gif is None \
+                and file is None and video is None and audio is None:
+            # markup-only / empty edit on a Rich unit (button click, Close, pagination):
+            # re-render the stored Rich payload instead of failing.
+            if _u_rich.get("type") == "rich":
+                rm = _u_rich.get("rich_html") or _u_rich.get("rich_message")
+            else:
+                rm = _u_rich.get("rich_message") or _u_rich.get("rich_html")
+        elif _is_rich_unit and _u_rich.get("type") == "rich" and isinstance(text, str):
+            # Plain text pushed into a Rich-only unit: keep it Rich (classic edit of
+            # an inline Rich message is rejected by Telegram and drops the keyboard).
+            try:
+                from ..utils.rich_api import to_rich_compatible
+                rm = to_rich_compatible(
+                    text if "<p" in text.lower() or "<table" in text.lower()
+                    else f"<p>{text}</p>"
+                )
+            except Exception:
+                rm = None
 
         if rm is not None:
             try:
@@ -820,6 +845,21 @@ class Utils(InlineUnit):
                 kb = None
                 with contextlib.suppress(Exception):
                     kb = self.generate_markup(unit_id) if unit_id else None
+
+                # Rich HTML that already embeds <tg-button> rows: swap placeholder
+                # rows (`noop` data) for the registered ones, drop duplicates.
+                if isinstance(rm, str) and "<tg-button" in rm.lower():
+                    with contextlib.suppress(Exception):
+                        from ..utils.rich_api import merge_button_rows
+                        _mk = (
+                            self._units[unit_id].get("buttons")
+                            if unit_id and unit_id in self._units
+                            else reply_markup
+                        ) or reply_markup
+                        if _mk:
+                            rm = merge_button_rows(rm, _mk, unit_id or "")
+                            if unit_id and unit_id in self._units:
+                                self._units[unit_id]["rich_message"] = rm
 
                 with contextlib.suppress(Exception):
                     await self.ensure_inline_ready()
@@ -1061,8 +1101,20 @@ class Utils(InlineUnit):
             return True
 
         if media is None and text is None:
-            logger.error("You must pass either `text` or `media` or `reply_markup`")
-            return False
+            # Nothing new to push (e.g. Close / pagination click with no payload):
+            # re-apply the unit's stored text so the keyboard is refreshed, never error.
+            stored = unit.get("text") if unit else None
+            if isinstance(stored, str) and stored.strip():
+                text = stored
+            else:
+                logger.debug(
+                    "Edit skipped: no `text`, `media` or `reply_markup` (unit=%s)",
+                    unit_id,
+                )
+                if query is not None:
+                    with contextlib.suppress(Exception):
+                        await query.answer()
+                return False
 
         if media is None:
             try:

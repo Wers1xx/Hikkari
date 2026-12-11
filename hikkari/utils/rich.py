@@ -91,6 +91,38 @@ def can_use_rich(client: Any = None, db: Any = None) -> bool:
         return False
 
 
+def inline_rich_ready(client: Any = None) -> bool:
+    """True when the inline bot (Bot API) is initialised and can host Rich forms."""
+    if client is None:
+        return False
+    with contextlib.suppress(Exception):
+        inline = getattr(getattr(client, "loader", None), "inline", None)
+        if inline is None:
+            inline = getattr(client, "inline", None)
+        if inline is not None:
+            return bool(
+                getattr(inline, "init_complete", False)
+                and getattr(inline, "bot_username", None)
+            )
+    return False
+
+
+def can_use_rich_any(client: Any = None, db: Any = None, config: Any = None) -> bool:
+    """
+    Rich allowed for this user:
+    - Premium  -> native sendRichMessage (can_use_rich)
+    - no Premium -> inline bot / Bot API form (same path Tester uses)
+    `config` may be a module config; its `rich_mode` also enables Rich.
+    """
+    if can_use_rich(client, db):
+        return True
+    enabled = is_rich_enabled(db)
+    if not enabled and config is not None:
+        with contextlib.suppress(Exception):
+            enabled = bool(config.get("rich_mode"))
+    return bool(enabled and inline_rich_ready(client))
+
+
 def to_classic_text(text: str) -> str:
     if not text or not isinstance(text, str):
         return text

@@ -682,9 +682,9 @@ class Form(InlineUnit):
                 elif markup:
                     with contextlib.suppress(Exception):
                         self._generate_markup(markup)
-                btn_html = markup_to_tg_rows(markup, unit_id or "") if markup else ""
-                if btn_html:
-                    body = body + "\n" + btn_html
+                if markup:
+                    from ..utils.rich_api import merge_button_rows
+                    body = merge_button_rows(body, markup, unit_id or "")
                 if unit_id and unit_id in self._units:
                     self._units[unit_id]["rich_message"] = body
                     self._units[unit_id]["rich_html"] = body
@@ -754,9 +754,9 @@ class Form(InlineUnit):
                 with contextlib.suppress(Exception):
                     self._generate_markup(markup)
             if not page_list:
-                btn_html = markup_to_tg_rows(markup, unit_id) if markup else ""
-                if btn_html:
-                    body = body + "\n" + btn_html
+                if markup:
+                    from ..utils.rich_api import merge_button_rows
+                    body = merge_button_rows(body, markup, unit_id)
             else:
                 pass
             html = body
@@ -987,11 +987,9 @@ class Form(InlineUnit):
                     # Keep module-authored <tg-button*> (OpenDota / external modules).
                     # Do NOT strip existing rows — that killed pagination in rich forms.
                     _mk = form.get("buttons") or []
-                    _has_tg = "<tg-button" in (str(html) or "").lower()
-                    if not _has_tg:
-                        _btn_html = markup_to_tg_rows(_mk, uid or "")
-                        if _btn_html:
-                            html = str(html).rstrip() + "\n" + _btn_html
+                    if _mk and not form.get("pages"):
+                        from ..utils.rich_api import merge_button_rows
+                        html = merge_button_rows(str(html), _mk, uid or "")
                     form["rich_html"] = html
                 except Exception:
                     logger.debug("rich re-embed buttons failed", exc_info=True)
@@ -1126,11 +1124,11 @@ class Form(InlineUnit):
                         from ..utils.rich_api import markup_to_tg_rows
                         # Preserve module-authored tg-buttons (OpenDota pagination etc.)
                         _mk = form.get("buttons") or []
-                        _has_tg = "<tg-button" in (str(rich_value) or "").lower()
-                        if not _has_tg:
-                            _btn_html = markup_to_tg_rows(_mk, uid or "")
-                            if _btn_html:
-                                rich_value = str(rich_value).rstrip() + "\n" + _btn_html
+                        if _mk:
+                            from ..utils.rich_api import merge_button_rows
+                            rich_value = merge_button_rows(
+                                str(rich_value), _mk, uid or ""
+                            )
                     except Exception:
                         logger.debug(
                             "embed tg-buttons into rich form failed",

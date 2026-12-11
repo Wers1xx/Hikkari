@@ -461,7 +461,7 @@ class LoaderMod(loader.Module):
     ) -> bool:
         """Same card shape as Help: banner + title + desc + Commands(details) + dev + Close."""
         try:
-            from ..utils.rich import can_use_rich
+            from ..utils.rich import can_use_rich_any as can_use_rich
             from ..utils.rich_api import (
                 html_table,
                 markup_to_tg_rows,
@@ -678,7 +678,7 @@ class LoaderMod(loader.Module):
     ) -> bool:
         """Batch install summary as Rich with details per module."""
         try:
-            from ..utils.rich import can_use_rich
+            from ..utils.rich import can_use_rich_any as can_use_rich
             from ..utils.rich_api import html_table
             if not can_use_rich(self._client, self._db):
                 return False
@@ -843,7 +843,7 @@ class LoaderMod(loader.Module):
 
         use_rich = False
         with contextlib.suppress(Exception):
-            from ..utils.rich import can_use_rich
+            from ..utils.rich import can_use_rich_any as can_use_rich
             use_rich = bool(can_use_rich(self._client, self._db))
 
         if edit and hasattr(message_or_call, "edit"):
@@ -929,7 +929,7 @@ class LoaderMod(loader.Module):
         )
         use_rich = False
         with contextlib.suppress(Exception):
-            from ..utils.rich import can_use_rich
+            from ..utils.rich import can_use_rich_any as can_use_rich
             use_rich = bool(can_use_rich(self._client, self._db))
         if use_rich:
             try:
@@ -1702,7 +1702,7 @@ class LoaderMod(loader.Module):
         # EDIT the same form in place — no Избранное, no stuck "installing"
         rich_ok = False
         try:
-            from ..utils.rich import can_use_rich
+            from ..utils.rich import can_use_rich_any as can_use_rich
             from ..utils.rich_api import (
                 html_table,
                 markup_to_tg_rows,
