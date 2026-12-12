@@ -184,6 +184,7 @@ class Form(InlineUnit):
         audio: dict | str | None = None,
         silent: bool = False,
         rich_message: typing.Any = None,
+        reply_to: int | None = None,
     ) -> InlineMessage | bool:
         """
         Send inline form to chat
@@ -496,7 +497,7 @@ class Form(InlineUnit):
             "caller": message,
             "chat": None,
             "message_id": None,
-            "top_msg_id": utils.get_topic(message),
+            "top_msg_id": utils.get_topic(message) or reply_to,
             "uid": unit_id,
             "on_unload": on_unload,
             "future": Event(),
