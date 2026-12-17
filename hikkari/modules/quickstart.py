@@ -1,3 +1,4 @@
+import asyncio
 import contextlib
 # ©️ Dan Gazizullin (hikariatama), 2021-2023
 # This file is a part of Hikka Userbot
@@ -31,6 +32,22 @@ class Quickstart(loader.Module):
     """Notifies user about userbot installation"""
 
     strings = {"name": "Quickstart"}
+
+    async def _ask_join(self):
+        for attempt in range(3):
+            try:
+                await self.request_join(
+                    "hikkari_talks",
+                    "Hikkari news and updates. By joining you agree to community rules.",
+                )
+                return
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.warning(
+                    "request_join failed (attempt %s)", attempt + 1, exc_info=True
+                )
+                await asyncio.sleep(10)
 
     async def client_ready(self):
         # Build welcome text/mark even if inline bot is not ready yet
@@ -180,10 +197,8 @@ class Quickstart(loader.Module):
                 "use .ch_bot_token for inline bot."
             )
 
-        await self.request_join(
-            "hikkari_talks",
-            "Hikkari news and updates. By joining you agree to community rules.",
-        )
+        # Do not block module loading: the bot asks in PM once it is ready
+        self._join_task = asyncio.ensure_future(self._ask_join())
 
         self.mark = lambda: [
             [
@@ -292,23 +307,32 @@ class Quickstart(loader.Module):
             if banner is not None:
                 try:
                     with open(banner, "rb") as f:
-                        await bot.send_file(
+                        data = f.read()
+                    if len(body) <= 1000:
+                        await bot.send_photo(
                             self._client.tg_id,
-                            f,
+                            data,
                             caption=body,
-                            buttons=self.mark() if rows else None,
+                            reply_markup=self.mark() if rows else None,
+                        )
+                    else:
+                        await bot.send_photo(self._client.tg_id, data)
+                        await bot.send_message(
+                            self._client.tg_id,
+                            body,
+                            reply_markup=self.mark() if rows else None,
                             link_preview=False,
                         )
                     sent = True
                 except Exception as e:
-                    logger.warning("quickstart send_file failed: %s", e)
+                    logger.warning("quickstart banner send failed: %s", e)
 
             if not sent:
                 try:
                     await bot.send_message(
                         self._client.tg_id,
                         body,
-                        reply_markup=markup,
+                        reply_markup=self.mark() if rows else None,
                         link_preview=False,
                     )
                     sent = True

@@ -480,5 +480,6 @@ class HikkariInfoMod(loader.Module):
                 await utils.answer(message, text)
 
 
-    async def ubinfo(self, message: Message):
+    async def ubinfocmd(self, message: Message):
+        """Send info aka 'What is Hikkari?'"""
         await utils.answer(message, self.strings["desc"])
