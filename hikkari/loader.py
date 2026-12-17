@@ -1145,6 +1145,7 @@ class Modules:
                             ("telethon", "hikkaritl"),
                             ("herokutl", "hikkaritl"),
                             ("hikkatl", "hikkaritl"),
+                            ("legacytl", "hikkaritl"),
                         ):
                             _src = _src.replace(f"from {_a}", f"from {_b}").replace(
                                 f"import {_a}", f"import {_b}"
