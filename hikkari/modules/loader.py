@@ -47,7 +47,7 @@ from hikkaritl.tl.functions.channels import JoinChannelRequest
 from hikkaritl.tl.types import Channel, InputMediaWebPage
 
 from .. import loader, main, utils
-from .._local_storage import RemoteStorage
+from .._local_storage import RemoteStorage, http_session
 from ..inline.types import InlineCall
 from ..types import CoreOverwriteError, CoreUnloadError
 
@@ -747,6 +747,7 @@ class LoaderMod(loader.Module):
                         f"<emoji document_id=5386367538735104399>⌛</emoji> Installing <b>{len(args)}</b> modules…",
                         skip_rich=True,
                     )
+                    await self._prefetch_modules(args)
                     for arg in args:
                         self._last_loaded = None
                         # quiet path via temporary flag
@@ -1023,9 +1024,9 @@ class LoaderMod(loader.Module):
         last_code = None
         for url in urls:
             res = await utils.run_sync(
-                requests.get,
+                http_session().get,
                 url,
-                timeout=30,
+                timeout=(6, 15),
                 auth=(
                     tuple(self.config["basic_auth"].split(":", 1))
                     if self.config["basic_auth"]
@@ -1070,17 +1071,28 @@ class LoaderMod(loader.Module):
         self,
         only_primary: bool = False,
     ) -> dict:
-        return {
-            repo: {
-                f"Mod/{repo_id}/{i}": f'{repo.strip("/")}/{link}.py'
-                for i, link in enumerate(set(await self._get_repo(repo)))
-            }
+        repos = [
+            (repo_id, repo)
             for repo_id, repo in enumerate(
                 [self.config["MODULES_REPO"]]
                 + ([] if only_primary else self.config["ADDITIONAL_REPOS"])
             )
             if repo.startswith("http")
-        }
+        ]
+        results = await asyncio.gather(
+            *(self._get_repo(repo) for _, repo in repos),
+            return_exceptions=True,
+        )
+        out = {}
+        for (repo_id, repo), links in zip(repos, results):
+            if isinstance(links, BaseException):
+                logger.warning("Repo %s unavailable: %s", repo, links)
+                links = []
+            out[repo] = {
+                f"Mod/{repo_id}/{i}": f'{repo.strip("/")}/{link}.py'
+                for i, link in enumerate(set(links))
+            }
+        return out
 
     async def get_links_list(self) -> list[str]:
         links = await self.get_repo_list()
@@ -1095,6 +1107,53 @@ class LoaderMod(loader.Module):
             ),
             False,
         )
+
+    async def _fetch_module_source(self, url: str):
+        """Source from the prefetch cache (batch installs) or from the storage."""
+        cache = getattr(self, "_prefetched", None)
+        if cache and url in cache:
+            fut = cache.pop(url)
+            with contextlib.suppress(Exception):
+                res = await fut
+                if res:
+                    return res
+        return await self._storage.fetch(url, auth=self.config["basic_auth"])
+
+    async def _prefetch_modules(self, names: list[str]) -> None:
+        """Download sources of several modules concurrently (batch `.dlm a b c`)."""
+        if not hasattr(self, "_prefetched"):
+            self._prefetched = {}
+        sem = asyncio.Semaphore(6)
+
+        async def _one(name: str):
+            name = str(name).strip()
+            try:
+                if urlparse(name).netloc:
+                    url = name
+                    if re.match(
+                        r"^(https:\/\/github\.com\/.*?\/.*?\/blob\/.*\.py)|"
+                        r"(https:\/\/gitlab\.com\/.*?\/.*?\/-\/blob\/.*\.py)$",
+                        url,
+                    ):
+                        url = url.replace("/blob/", "/raw/")
+                else:
+                    url = await self._find_link(name)
+                if not url or url in self._prefetched:
+                    return
+
+                async def _get():
+                    async with sem:
+                        return await self._storage.fetch(
+                            url, auth=self.config["basic_auth"]
+                        )
+
+                fut = asyncio.ensure_future(_get())
+                fut.add_done_callback(lambda f: f.cancelled() or f.exception())
+                self._prefetched[url] = fut
+            except Exception:
+                logger.debug("Prefetch of %s failed", name, exc_info=True)
+
+        await asyncio.gather(*(_one(n) for n in names))
 
     async def download_and_install(
         self,
@@ -1126,15 +1185,21 @@ class LoaderMod(loader.Module):
 
                     return MODULE_LOADING_FAILED
 
-            if message and not getattr(self, "_quiet_install", False):
-                message = await utils.answer(
-                    message,
-                    self.strings["installing"].format(module_name),
-                    skip_rich=True,
-                )
+            # Start downloading right away; the "installing" edit runs alongside.
+            fetch_task = asyncio.ensure_future(self._fetch_module_source(url))
+            try:
+                if message and not getattr(self, "_quiet_install", False):
+                    message = await utils.answer(
+                        message,
+                        self.strings["installing"].format(module_name),
+                        skip_rich=True,
+                    )
+            except BaseException:
+                fetch_task.cancel()
+                raise
 
             try:
-                r = await self._storage.fetch(url, auth=self.config["basic_auth"])
+                r = await fetch_task
             except requests.exceptions.HTTPError as e:
                 logger.warning(
                     "Failed to download module %s from %s: %s",
@@ -2387,19 +2452,16 @@ class LoaderMod(loader.Module):
         except (KeyError, AttributeError):
             modname = getattr(instance, "name", instance.__class__.__name__)
 
+        async def _lookup_developer():
+            if developer in self._client.hikkari_entity_cache and getattr(
+                await self._client.get_entity(developer), "left", True
+            ):
+                return await self._client.force_get_entity(developer)
+            return await self._client.get_entity(developer)
+
         try:
-            developer_entity = await (
-                self._client.force_get_entity
-                if (
-                    developer in self._client.hikkari_entity_cache
-                    and getattr(
-                        await self._client.get_entity(developer),
-                        "left",
-                        True,
-                    )
-                )
-                else self._client.get_entity
-            )(developer)
+            # Only used for the "subscribe" suggestion: never stall the install on it
+            developer_entity = await asyncio.wait_for(_lookup_developer(), timeout=3)
         except Exception:
             developer_entity = None
 
