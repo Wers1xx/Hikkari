@@ -2053,8 +2053,32 @@ class LoaderMod(loader.Module):
             except TypeError:
                 pass
 
+            # Libraries first, module second: scan the module's top-level imports
+            # and install whatever is missing before the module is executed.
+            try:
+                for _pkg in await asyncio.get_event_loop().run_in_executor(
+                    None, loader.scan_missing_imports, doc
+                ):
+                    if _pkg not in requirements:
+                        requirements.append(_pkg)
+            except Exception:
+                logger.debug("import scan failed", exc_info=True)
+
             if requirements:
+                if message is not None:
+                    with contextlib.suppress(Exception):
+                        await utils.answer(
+                            message,
+                            self.strings["requirements_installing"].format(
+                                "\n".join(
+                                    f"{self.config['command_emoji']} {req}"
+                                    for req in requirements
+                                )
+                            ),
+                        )
                 result = await self.install_requirements(requirements)
+                if result and any(r.lower().startswith("aiogram") for r in requirements):
+                    loader.purge_aiogram_shim()
                 if not result:
                     logger.error(
                         "Module %s requirements from #scope:requires failed to install: %s",
@@ -3213,6 +3237,206 @@ class LoaderMod(loader.Module):
 
         self.fully_loaded = True
         return len(loaded)
+
+    # ---------- failed modules (list / retry / unload without restart) ----------
+    _FM_TEXT = {
+        "ru": {
+            "title": "⚠️ <b>Модули, которые не загрузились при старте</b>",
+            "none": "✅ <b>Все модули загружены, ошибок нет.</b>",
+            "retry": "🔄 Загрузить ещё раз",
+            "retry_all": "🔄 Попробовать все",
+            "unload": "🗑 Выгрузить",
+            "close": "✖️ Закрыть",
+            "ok": "✅ Загружен: {}",
+            "fail": "❌ Снова не удалось: {}",
+            "removed": "🗑 Выгружен: {}",
+            "hint": "Нажми кнопку, чтобы попробовать загрузить модуль заново прямо в работающем юзерботе, или выгрузи его.",
+        },
+        "en": {
+            "title": "⚠️ <b>Modules that failed to load on start</b>",
+            "none": "✅ <b>All modules loaded, no errors.</b>",
+            "retry": "🔄 Retry",
+            "retry_all": "🔄 Retry all",
+            "unload": "🗑 Unload",
+            "close": "✖️ Close",
+            "ok": "✅ Loaded: {}",
+            "fail": "❌ Failed again: {}",
+            "removed": "🗑 Unloaded: {}",
+            "hint": "Press a button to try loading the module again in the running userbot, or unload it.",
+        },
+    }
+
+    def _fm_t(self, key: str) -> str:
+        lang = (
+            self._db.get("hikkari.translations", "lang", None)
+            or self._db.get("Settings", "lang", None)
+            or "en"
+        )
+        lang = str(lang).split()[0].split("_")[0].split("-")[0].lower()
+        pack = self._FM_TEXT.get(lang) or self._FM_TEXT["en"]
+        return pack.get(key) or self._FM_TEXT["en"][key]
+
+    def _fm_failed(self) -> dict:
+        d = getattr(self.allmodules, "_failed_modules", None)
+        if d is None:
+            d = {}
+            self.allmodules._failed_modules = d
+        return d
+
+    def _fm_render(self, note: str | None = None):
+        failed = self._fm_failed()
+        if not failed:
+            text = self._fm_t("none")
+            if note:
+                text = note + "\n\n" + text
+            return text, [[{"text": self._fm_t("close"), "action": "close"}]]
+
+        lines = [self._fm_t("title"), ""]
+        rows = []
+        for i, (fname, info) in enumerate(failed.items(), 1):
+            err = utils.escape_html(str(info.get("error", ""))[:180])
+            lines.append(f"<b>{i}. <code>{utils.escape_html(fname)}</code></b>\n<blockquote>{err}</blockquote>")
+            rows.append(
+                [
+                    {
+                        "text": f"{self._fm_t('retry')} · {i}",
+                        "callback": self._fm_retry_cb,
+                        "args": (fname,),
+                    },
+                    {
+                        "text": f"{self._fm_t('unload')} · {i}",
+                        "callback": self._fm_unload_cb,
+                        "args": (fname,),
+                    },
+                ]
+            )
+        if len(failed) > 1:
+            rows.append(
+                [{"text": self._fm_t("retry_all"), "callback": self._fm_retry_all_cb}]
+            )
+        rows.append([{"text": self._fm_t("close"), "action": "close"}])
+        lines += ["", f"<i>{self._fm_t('hint')}</i>"]
+        text = "\n".join(lines)
+        if note:
+            text = note + "\n\n" + text
+        return text[:3900], rows
+
+    async def _fm_retry_one(self, fname: str) -> tuple[bool, str]:
+        failed = self._fm_failed()
+        info = failed.get(fname)
+        if not info:
+            return False, "not in list"
+        path = info["path"]
+        try:
+            src = await asyncio.to_thread(Path(path).read_text, encoding="utf-8")
+        except Exception as e:
+            info["error"] = f"{type(e).__name__}: {e}"
+            return False, info["error"]
+
+        stem = os.path.basename(path).rsplit(".py", 1)[0]
+        module_name = f"{loader.__package__}.{loader.MODULES_NAME}.{stem}"
+        origin = info.get("origin") or "<file>"
+        label = "<core {}>" if origin == "<core>" else "<file {}>"
+
+        try:
+            # libraries first, module second
+            reqs = []
+            with contextlib.suppress(TypeError, AttributeError):
+                reqs += [
+                    r
+                    for r in loader.VALID_PIP_PACKAGES.search(src)[1].split()
+                    if not r.startswith(("-", "_", "."))
+                ]
+            for pkg in await asyncio.to_thread(loader.scan_missing_imports, src):
+                if pkg not in reqs:
+                    reqs.append(pkg)
+            if reqs:
+                if await self.install_requirements(reqs):
+                    importlib.invalidate_caches()
+                    if any(r.lower().startswith("aiogram") for r in reqs):
+                        loader.purge_aiogram_shim()
+
+            # drop a half-registered previous attempt
+            with contextlib.suppress(Exception):
+                prev = sys.modules.pop(module_name, None)
+                if prev is not None:
+                    for m in list(self.allmodules.modules):
+                        if m.__class__.__module__ == module_name:
+                            await self.allmodules.unload_module(m.__class__.__name__)
+
+            spec = ModuleSpec(
+                module_name,
+                loader.StringLoader(src, label.format(module_name)),
+                origin=label.format(module_name),
+            )
+            inst = await self.allmodules.register_module(spec, module_name, origin)
+            self.allmodules.send_config_one(inst)
+            await self.allmodules.send_ready_one(
+                inst, no_self_unload=False, from_dlmod=False
+            )
+        except Exception as e:
+            logger.exception("Retry of failed module %s failed", fname)
+            info["error"] = f"{type(e).__name__}: {e}"
+            return False, info["error"]
+
+        failed.pop(fname, None)
+        with contextlib.suppress(Exception):
+            names = getattr(self.allmodules, "_failed_module_names", [])
+            names[:] = [n for n in names if not n.startswith(fname)]
+        with contextlib.suppress(Exception):
+            self.update_modules_in_db()
+        return True, inst.__class__.__name__
+
+    async def _fm_refresh(self, call, note: str | None = None):
+        text, rows = self._fm_render(note)
+        await call.edit(text, reply_markup=rows)
+
+    async def _fm_retry_cb(self, call, fname: str):
+        ok, res = await self._fm_retry_one(fname)
+        await self._fm_refresh(
+            call,
+            self._fm_t("ok" if ok else "fail").format(
+                f"<code>{utils.escape_html(res if ok else fname)}</code>"
+            ),
+        )
+
+    async def _fm_retry_all_cb(self, call):
+        done, bad = [], []
+        for fname in list(self._fm_failed()):
+            ok, res = await self._fm_retry_one(fname)
+            (done if ok else bad).append(res if ok else fname)
+        note = []
+        if done:
+            note.append(self._fm_t("ok").format(", ".join(f"<code>{utils.escape_html(d)}</code>" for d in done)))
+        if bad:
+            note.append(self._fm_t("fail").format(", ".join(f"<code>{utils.escape_html(b)}</code>" for b in bad)))
+        await self._fm_refresh(call, "\n".join(note) or None)
+
+    async def _fm_unload_cb(self, call, fname: str):
+        info = self._fm_failed().pop(fname, None)
+        if info:
+            stem = os.path.basename(info["path"]).rsplit(".py", 1)[0]
+            module_name = f"{loader.__package__}.{loader.MODULES_NAME}.{stem}"
+            with contextlib.suppress(Exception):
+                sys.modules.pop(module_name, None)
+            # a module that cannot load must not fail again on every start
+            if os.path.abspath(info["path"]).startswith(
+                os.path.abspath(loader.LOADED_MODULES_DIR)
+            ):
+                with contextlib.suppress(Exception):
+                    os.remove(info["path"])
+            with contextlib.suppress(Exception):
+                names = getattr(self.allmodules, "_failed_module_names", [])
+                names[:] = [n for n in names if not n.startswith(fname)]
+        await self._fm_refresh(
+            call, self._fm_t("removed").format(f"<code>{utils.escape_html(fname)}</code>")
+        )
+
+    @loader.command()
+    async def failedmodscmd(self, message: Message):
+        """| list modules that failed to load, retry or unload them"""
+        text, rows = self._fm_render()
+        await self.inline.form(text, message, reply_markup=rows)
 
     @loader.command()
     async def mlcmd(self, message: Message):

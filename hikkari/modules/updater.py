@@ -270,7 +270,7 @@ class UpdaterMod(loader.Module):
         res = "\n".join(entries)
 
         if len(commits) > 10:
-            res += self.strings["more"].format(len(commits) - 10)
+            res += "\n" + self.strings["more"].format(len(commits) - 10).lstrip("\n")
 
         return res
 
@@ -378,17 +378,16 @@ class UpdaterMod(loader.Module):
                 pass
 
     def _markup(self):
-        """Update / Ignore buttons (Heroku-style)."""
+        """Update / Diff buttons."""
         buttons = [
             {
-                "text": self.strings.get("update", "🔄 Update"),
+                "text": self._ui("update"),
                 "data": "hikkari/update",
                 "style": "primary",
             },
             {
-                "text": self.strings.get("ignore", "🚫 Ignore"),
-                "data": "hikkari/ignore_upd",
-                "style": "danger",
+                "text": self._ui("diff"),
+                "data": "hikkari/upd_diff",
             },
         ]
         try:
@@ -400,17 +399,235 @@ class UpdaterMod(loader.Module):
         """Raw rows for Bot API inline_keyboard."""
         return [
             [
-                {
-                    "text": self.strings.get("update", "🔄 Update"),
-                    "callback_data": "hikkari/update",
-                },
-                {
-                    "text": self.strings.get("ignore", "🚫 Ignore"),
-                    "callback_data": "hikkari/ignore_upd",
-                },
+                {"text": self._ui("update"), "callback_data": "hikkari/update"},
+                {"text": self._ui("diff"), "callback_data": "hikkari/upd_diff"},
             ]
         ]
 
+    # ---------- localized update notice ----------
+    _UI_BASE = {
+        "title": "Hikkari update available",
+        "update": "🔄 Update",
+        "diff": "📄 Diff",
+        "more": "…and {} more commits",
+        "diff_title": "What changed in this update",
+        "files": "files",
+        "no_diff": "Could not load the diff.",
+        "diff_file": "Full diff",
+    }
+    _UI_RU = {
+        "title": "Доступно обновление Hikkari",
+        "update": "🔄 Обновить",
+        "diff": "📄 Diff",
+        "more": "…и ещё {} коммитов",
+        "diff_title": "Что изменилось в этом обновлении",
+        "files": "файлов",
+        "no_diff": "Не удалось получить diff.",
+        "diff_file": "Полный diff",
+    }
+    _LANG_ALIASES = {
+        "ua": "uk", "jp": "ja", "kr": "ko", "cn": "zh-CN", "zh": "zh-CN",
+        "kz": "kk", "br": "pt", "tr_TR": "tr", "ge": "ka", "kg": "ky",
+        "tj": "tg", "uz_UZ": "uz", "ar": "ar", "it": "it", "de": "de",
+        "es": "es", "fr": "fr", "tt": "tt", "neofit": "ru", "leet": "en",
+        "otaku": "ja", "owo": "en", "tiktok": "ru", "ru": "ru", "en": "en",
+    }
+
+    def _user_lang(self) -> str:
+        raw = (
+            self._db.get("hikkari.translations", "lang", None)
+            or self._db.get("Settings", "lang", None)
+            or "en"
+        )
+        raw = str(raw).split()[0].strip()
+        if raw in self._LANG_ALIASES:
+            return self._LANG_ALIASES[raw]
+        low = raw.lower().replace("_", "-")
+        return self._LANG_ALIASES.get(low.split("-")[0], low.split("-")[0] or "en")
+
+    def _ui(self, key: str) -> str:
+        """UI text in userbot language (sync: cached translation or English)."""
+        lang = self._user_lang()
+        if lang == "ru":
+            return self._UI_RU[key]
+        base = self._UI_BASE[key]
+        if lang == "en":
+            return base
+        return (self.get("tr_cache", {}) or {}).get(self._tr_key(base, lang), base)
+
+    @staticmethod
+    def _tr_key(text: str, lang: str) -> str:
+        import hashlib
+
+        return hashlib.sha1(f"{lang}\0{text}".encode()).hexdigest()[:20]
+
+    def _translate_sync(self, text: str, lang: str) -> str | None:
+        import requests as _rq
+
+        r = _rq.get(
+            "https://translate.googleapis.com/translate_a/single",
+            params={"client": "gtx", "sl": "auto", "tl": lang, "dt": "t", "q": text},
+            timeout=6,
+        )
+        r.raise_for_status()
+        data = r.json()
+        out = "".join(seg[0] for seg in data[0] if seg and seg[0])
+        if len(data) > 2 and isinstance(data[2], str) and data[2].split("-")[0] == lang.split("-")[0]:
+            return text  # already in target language
+        return out or None
+
+    async def _tr(self, text: str, lang: str | None = None) -> str:
+        """Translate text into the userbot language (cached, falls back to source)."""
+        lang = lang or self._user_lang()
+        if not text or lang in ("en", "") and text.isascii() and lang == "en":
+            return text
+        key = self._tr_key(text, lang)
+        cache = self.get("tr_cache", {}) or {}
+        if key in cache:
+            return cache[key]
+        try:
+            res = await utils.run_sync(self._translate_sync, text, lang)
+        except Exception:
+            logger.debug("translate failed", exc_info=True)
+            return text
+        if not res:
+            return text
+        cache[key] = res
+        if len(cache) > 400:
+            for k in list(cache)[:100]:
+                cache.pop(k, None)
+        with contextlib.suppress(Exception):
+            self.set("tr_cache", cache)
+        return res
+
+    async def _warm_ui(self):
+        lang = self._user_lang()
+        if lang in ("en", "ru"):
+            return
+        await asyncio.gather(
+            *(self._tr(v, lang) for v in self._UI_BASE.values()),
+            return_exceptions=True,
+        )
+
+    @staticmethod
+    def _commit_msg(commit) -> tuple[str, str]:
+        msg = commit.message
+        if isinstance(msg, bytes):
+            msg = msg.decode(errors="replace")
+        msg = (msg or "").strip()
+        title, _, body = msg.partition("\n")
+        return title.strip() or commit.hexsha[:7], body.strip()
+
+    async def _build_update_notice(self, current: str, pending: str, commits: list) -> str:
+        await self._warm_ui()
+        lang = self._user_lang()
+        shown = commits[:3]
+        titles = await asyncio.gather(
+            *(self._tr(self._commit_msg(c)[0], lang) for c in shown),
+            return_exceptions=True,
+        )
+        lines = []
+        for c, t in zip(shown, titles):
+            if isinstance(t, Exception):
+                t = self._commit_msg(c)[0]
+            t = str(t)
+            if len(t) > 90:
+                t = t[:89] + "…"
+            lines.append(f"• <code>{c.hexsha[:7]}</code> {utils.escape_html(t)}")
+        extra = len(commits) - len(shown)
+        if extra > 0:
+            lines.append(f"<i>{utils.escape_html(self._ui('more').format(extra))}</i>")
+        title = self._ui("title")
+        return (
+            f"⚜️ <b>{utils.escape_html(title)}</b>\n"
+            f"<code>{current[:7]}</code> → <code>{pending[:7]}</code>\n\n"
+            f"<blockquote>" + "\n".join(lines) + "</blockquote>"
+        )
+
+    def _collect_diff(self, current: str, pending: str):
+        """(commit list, per-commit file stats, full unified diff) for HEAD..origin."""
+        with git.Repo() as repo:
+            br = self._current_branch()
+            commits = [*repo.iter_commits(f"HEAD..origin/{br}")]
+            stats = []
+            for c in commits[:15]:
+                try:
+                    files = c.stats.files
+                except Exception:
+                    files = {}
+                stats.append(files)
+            try:
+                full = repo.git.diff(f"HEAD..origin/{br}", "--no-color")
+            except Exception:
+                full = ""
+        return commits, stats, full
+
+    async def _send_diff(self, call):
+        try:
+            commits, stats, full = await utils.run_sync(self._collect_diff, "", "")
+        except Exception:
+            logger.exception("diff collect failed")
+            commits, stats, full = [], [], ""
+        if not commits:
+            await call.answer(self._ui("no_diff"), show_alert=True)
+            return
+        with contextlib.suppress(Exception):
+            await call.answer()
+        await self._warm_ui()
+        lang = self._user_lang()
+        shown = commits[:15]
+        titles = await asyncio.gather(
+            *(self._tr(self._commit_msg(c)[0], lang) for c in shown),
+            return_exceptions=True,
+        )
+        bodies = await asyncio.gather(
+            *(self._tr(self._commit_msg(c)[1][:700], lang) if self._commit_msg(c)[1] else asyncio.sleep(0, "") for c in shown),
+            return_exceptions=True,
+        )
+        blocks = []
+        for c, t, b, files in zip(shown, titles, bodies, stats):
+            t = self._commit_msg(c)[0] if isinstance(t, Exception) else t
+            b = "" if isinstance(b, Exception) else b
+            ins = sum(f.get("insertions", 0) for f in files.values())
+            dele = sum(f.get("deletions", 0) for f in files.values())
+            block = [f"<b><code>{c.hexsha[:7]}</code> {utils.escape_html(str(t))}</b>"]
+            if b:
+                block.append(f"<blockquote expandable>{utils.escape_html(str(b))}</blockquote>")
+            if files:
+                flist = "\n".join(
+                    f"<code>{utils.escape_html(path)}</code> +{v.get('insertions', 0)} −{v.get('deletions', 0)}"
+                    for path, v in list(files.items())[:8]
+                )
+                more = len(files) - 8
+                if more > 0:
+                    flist += f"\n<i>+{more}</i>"
+                block.append(
+                    f"<i>{len(files)} {utils.escape_html(self._ui('files'))}, +{ins} −{dele}</i>\n{flist}"
+                )
+            blocks.append("\n".join(block))
+
+        head = f"📄 <b>{utils.escape_html(self._ui('diff_title'))}</b>\n"
+        chunks, cur = [], head
+        for blk in blocks:
+            if len(cur) + len(blk) + 2 > 3800:
+                chunks.append(cur)
+                cur = ""
+            cur += "\n" + blk + "\n"
+        if cur.strip():
+            chunks.append(cur)
+
+        bot = self.inline.bot
+        chat = int(self.tg_id)
+        for ch in chunks:
+            with contextlib.suppress(Exception):
+                await bot.send_message(chat, ch, parse_mode="HTML", link_preview=False)
+        if full:
+            import io
+
+            f = io.BytesIO(full.encode("utf-8", errors="replace"))
+            f.name = f"hikkari-{commits[-1].hexsha[:7]}-{commits[0].hexsha[:7]}.diff"
+            with contextlib.suppress(Exception):
+                await bot.send_document(chat, f, caption=utils.escape_html(self._ui("diff_file")))
 
     async def _send_update_widget(
         self,
@@ -661,18 +878,16 @@ class UpdaterMod(loader.Module):
             with contextlib.suppress(Exception):
                 await self._delete_all_upd_messages()
 
-            # Prefer Bot API 10.4 HTML widget changelog (private chat with bot)
             m = None
-            commits_raw = None
+            commits_raw = []
             with contextlib.suppress(Exception):
-                # re-fetch commits list for structured widget (best effort)
                 with git.Repo() as repo:
                     br = self._current_branch()
                     commits_raw = [*repo.iter_commits(f"HEAD..origin/{br}")]
-            with contextlib.suppress(Exception):
-                m = await self._send_update_widget(
-                    current, pending, commits_raw, str(changelog or "")
-                )
+            if commits_raw:
+                with contextlib.suppress(Exception):
+                    text = await self._build_update_notice(current, pending, commits_raw)
+                    m = await self._send_owner_notice(text, reply_markup=self._markup())
             if m is None:
                 text = self.strings["update_required"].format(
                     current[:6],
@@ -683,10 +898,7 @@ class UpdaterMod(loader.Module):
                     ),
                     changelog,
                 )
-                markup = None
-                with contextlib.suppress(Exception):
-                    markup = self._markup()
-                m = await self._send_owner_notice(text, reply_markup=markup)
+                m = await self._send_owner_notice(text, reply_markup=self._markup())
             if m is None:
                 logger.warning("update notice not delivered — will retry next poll")
                 return
@@ -718,7 +930,11 @@ class UpdaterMod(loader.Module):
         if NO_GIT:
             await call.answer("Git disabled via --no-git.", show_alert=True)
             return
-        if call.data not in {"hikkari/update", "hikkari/ignore_upd"}:
+        if call.data not in {"hikkari/update", "hikkari/ignore_upd", "hikkari/upd_diff"}:
+            return
+
+        if call.data == "hikkari/upd_diff":
+            await self._send_diff(call)
             return
 
         if call.data == "hikkari/ignore_upd":
@@ -2085,6 +2301,8 @@ class UpdaterMod(loader.Module):
             msg += "\n" + ", ".join(short)
             if len(failed_names) > 5:
                 msg += f" (+{len(failed_names) - 5})"
+            with contextlib.suppress(Exception):
+                msg += f"\n<code>{self.get_prefix()}failedmods</code>"
         else:
             msg = self.strings[
                 "secure_boot_complete" if secure_boot else "full_success"

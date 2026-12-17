@@ -593,13 +593,18 @@ class Form(InlineUnit):
         with contextlib.suppress(Exception):
             fb_ok = self._db.get("hikkari.inline", "inline_feedback_ok", None)
         wait_s = 0.8 if fb_ok is True else (0.12 if fb_ok is False else 0.35)
+        if rich_message is not None:
+            # Rich forms are edited right after creation (hidden placeholder button,
+            # premium emoji): the edit needs inline_message_id, so wait for it.
+            wait_s = max(wait_s, 4.0)
         try:
             await asyncio.wait_for(self._units[unit_id]["future"].wait(), timeout=wait_s)
             with contextlib.suppress(Exception):
                 self._db.set("hikkari.inline", "inline_feedback_ok", True)
         except (asyncio.TimeoutError, KeyError):
-            with contextlib.suppress(Exception):
-                self._db.set("hikkari.inline", "inline_feedback_ok", False)
+            if rich_message is None:
+                with contextlib.suppress(Exception):
+                    self._db.set("hikkari.inline", "inline_feedback_ok", False)
             logger.debug(
                 "Inline form %s: no chosen_inline feedback in %.2fs — continue",
                 unit_id,
@@ -615,7 +620,26 @@ class Form(InlineUnit):
             inline_manager=self, unit_id=unit_id, inline_message_id=inline_message_id
         )
 
-        if inline_message_id and (
+        if inline_message_id and rich_message is not None and (
+            needs_premium_emoji_pre_edit or self._has_premium_emoji(rich_message)
+        ):
+            # Custom emoji of an inline result are only rendered after the bot
+            # edits the message itself (same as for plain-text forms).
+            with contextlib.suppress(Exception):
+                await asyncio.sleep(0.2)
+                await msg.edit(
+                    rich_message=rich_message,
+                    reply_markup=(
+                        None
+                        if "<tg-button" in str(rich_message).lower()
+                        else (
+                            base_reply_markup
+                            if not isinstance(base_reply_markup, Placeholder)
+                            else reply_markup
+                        )
+                    ),
+                )
+        elif inline_message_id and (
             needs_premium_emoji_pre_edit or not isinstance(base_reply_markup, Placeholder)
         ):
             with contextlib.suppress(Exception):

@@ -814,6 +814,26 @@ class Events(InlineUnit):
                     await call.answer("Error", show_alert=True)
                 return
 
+        # chosen_inline_result was lost/late: bind the clicked inline message to the
+        # only form that still has no inline_message_id, so form.edit() works.
+        with contextlib.suppress(Exception):
+            _cmid = getattr(call, "inline_message_id", None) or getattr(
+                call, "inlineMessageId", None
+            )
+            if _cmid is not None:
+                _known = any(
+                    u.get("inline_message_id") == _cmid for u in self._units.values()
+                )
+                if not _known:
+                    _cand = [
+                        u
+                        for u in self._units.values()
+                        if u.get("type") in ("form", "rich")
+                        and u.get("inline_message_id") is None
+                    ]
+                    if len(_cand) == 1:
+                        _cand[0]["inline_message_id"] = _cmid
+
         for func in self._allmodules.callback_handlers.values():
             _sec_ok = await self.check_inline_security(func=func, user=user_id)
             if not _sec_ok:

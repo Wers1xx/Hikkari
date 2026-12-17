@@ -830,6 +830,15 @@ class Utils(InlineUnit):
                 mid = inline_message_id
                 if mid is None and unit_id and unit_id in self._units:
                     mid = self._units[unit_id].get("inline_message_id")
+                    if mid is None and self._units[unit_id].get("type") in ("form", "rich"):
+                        # chosen_inline_result may still be in flight: wait a bit
+                        for _ in range(40):
+                            await asyncio.sleep(0.1)
+                            if unit_id not in self._units:
+                                break
+                            mid = self._units[unit_id].get("inline_message_id")
+                            if mid is not None:
+                                break
 
                 # Always keep unit state in sync (buttons + rich payload)
                 if unit_id and unit_id in self._units:
