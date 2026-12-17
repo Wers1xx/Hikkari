@@ -306,6 +306,8 @@ class InlineManager(
         # Keep BotFather inline mode on (some accounts lose it silently)
         with contextlib.suppress(Exception):
             asyncio.ensure_future(self.ensure_bot_inline_enabled())
+        with contextlib.suppress(Exception):
+            asyncio.ensure_future(self.ensure_bot_avatar())
 
         try:
             import asyncio
