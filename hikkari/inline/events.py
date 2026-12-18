@@ -410,6 +410,15 @@ class Events(InlineUnit):
             else call.data
         )
         user_id = call.sender_id
+        # Telethon exposes the inline message id only as call.query.msg_id.
+        # Surface it as call.inline_message_id so every later check
+        # (InlineCall vs BotInlineCall, unit binding) sees an inline press.
+        with contextlib.suppress(Exception):
+            if getattr(call, "inline_message_id", None) is None:
+                _q = getattr(call, "query", None)
+                _qm = getattr(_q, "msg_id", None) if _q is not None else None
+                if _qm is not None:
+                    call.inline_message_id = _qm
         logger.warning(
             "callback_query: data=%r user=%s inline=%s",
             call_data,
@@ -837,8 +846,9 @@ class Events(InlineUnit):
                         if u.get("type") in ("form", "rich")
                         and u.get("inline_message_id") is None
                     ]
-                    if len(_cand) == 1:
-                        _cand[0]["inline_message_id"] = _cmid
+                    if _cand:
+                        # several pending forms: the newest one is the one being used
+                        _cand[-1]["inline_message_id"] = _cmid
 
         for func in self._allmodules.callback_handlers.values():
             try:
