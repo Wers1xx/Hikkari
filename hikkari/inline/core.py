@@ -52,6 +52,8 @@ from hikkaritl.tl.types import (
     UpdateBotChatBoost,
     UpdateBotChatInviteRequester,
     UpdateBotInlineSend,
+    UpdateBotCallbackQuery,
+    UpdateInlineBotCallbackQuery,
     UpdateBotMessageReaction,
     UpdateBotMessageReactions,
     UpdateBotPrecheckoutQuery,
@@ -237,9 +239,24 @@ class InlineManager(
         if handler_id:
             self._bot_handler_refs[handler_id] = (handler, event_builder)
 
+    async def _raw_callback_probe(self, update):
+        """Diagnostics: log raw button presses so lost callbacks are visible."""
+        try:
+            logger.info(
+                "raw callback update %s data=%r",
+                type(update).__name__,
+                getattr(update, "data", None),
+            )
+        except Exception:
+            pass
+
     def _register_builtin_handlers(self):
         self._register_bot_handler(self._inline_handler, events.InlineQuery())
         self._register_bot_handler(self._callback_query_handler, events.CallbackQuery())
+        self._register_bot_handler(
+            self._raw_callback_probe,
+            events.Raw(types=(UpdateBotCallbackQuery, UpdateInlineBotCallbackQuery)),
+        )
         self._register_bot_handler(
             self._chosen_inline_handler, events.Raw(types=UpdateBotInlineSend)
         )

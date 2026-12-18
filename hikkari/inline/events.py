@@ -410,6 +410,12 @@ class Events(InlineUnit):
             else call.data
         )
         user_id = call.sender_id
+        logger.info(
+            "callback_query: data=%r user=%s inline=%s",
+            call_data,
+            user_id,
+            bool(getattr(call, "inline_message_id", None)),
+        )
 
         # --- Official Rich Message navigation (Bot API 10.3 <tg-button>) ---
         # callback_data format: hk|<unit_id>|p|<page>
@@ -835,9 +841,17 @@ class Events(InlineUnit):
                         _cand[0]["inline_message_id"] = _cmid
 
         for func in self._allmodules.callback_handlers.values():
-            _sec_ok = await self.check_inline_security(func=func, user=user_id)
+            try:
+                _sec_ok = await self.check_inline_security(func=func, user=user_id)
+            except Exception:
+                logger.exception("callback security check failed")
+                _sec_ok = False
             if not _sec_ok:
-                logger.debug(
+                # owner / co-owners may always press buttons of their own messages
+                with contextlib.suppress(Exception):
+                    _sec_ok = bool(self._inline_user_allowed(user_id))
+            if not _sec_ok:
+                logger.warning(
                     "callback_handler %s skipped by security for user %s (data=%r)",
                     getattr(func, "__qualname__", func),
                     user_id,
