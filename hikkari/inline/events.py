@@ -410,7 +410,7 @@ class Events(InlineUnit):
             else call.data
         )
         user_id = call.sender_id
-        logger.info(
+        logger.warning(
             "callback_query: data=%r user=%s inline=%s",
             call_data,
             user_id,

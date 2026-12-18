@@ -240,13 +240,13 @@ class InlineManager(
             self._bot_handler_refs[handler_id] = (handler, event_builder)
 
     async def _raw_callback_probe(self, update):
-        """Diagnostics: log raw button presses so lost callbacks are visible."""
+        """Diagnostics: log raw button-press updates so lost callbacks are visible."""
         try:
-            logger.info(
-                "raw callback update %s data=%r",
-                type(update).__name__,
-                getattr(update, "data", None),
-            )
+            name = type(update).__name__
+            if "allback" in name or "ButtonPress" in name or "Button" in name:
+                logger.warning(
+                    "raw callback update %s data=%r", name, getattr(update, "data", None)
+                )
         except Exception:
             pass
 
@@ -255,7 +255,7 @@ class InlineManager(
         self._register_bot_handler(self._callback_query_handler, events.CallbackQuery())
         self._register_bot_handler(
             self._raw_callback_probe,
-            events.Raw(types=(UpdateBotCallbackQuery, UpdateInlineBotCallbackQuery)),
+            events.Raw(),
         )
         self._register_bot_handler(
             self._chosen_inline_handler, events.Raw(types=UpdateBotInlineSend)
