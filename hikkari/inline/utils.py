@@ -583,6 +583,67 @@ class Utils(InlineUnit):
 
         return None
 
+    @staticmethod
+    def _tl_button_to_dict(btn) -> dict | None:
+        """Convert Telethon-style buttons (Button.inline/url/switch_inline, raw
+        KeyboardButton*/KeyboardInlineButton) into a Hikka button dict."""
+        if isinstance(btn, dict):
+            return btn
+        # telethon.tl.custom.Button wraps the real button in `.button`
+        inner = getattr(btn, "button", None)
+        if inner is not None and not isinstance(inner, (str, bytes)):
+            btn = inner
+        text = getattr(btn, "text", None)
+        if text is None:
+            return None
+        out: dict[str, typing.Any] = {"text": str(text)}
+        style = getattr(btn, "style", None)
+        if style is not None:
+            for _k in ("bg_primary", "bg_danger", "bg_success"):
+                if getattr(style, _k, False):
+                    out["style"] = {
+                        "bg_primary": "primary",
+                        "bg_danger": "danger",
+                        "bg_success": "success",
+                    }[_k]
+                    break
+        # layer >= 230: KeyboardInlineButton(text, type=InlineButtonType*)
+        bt = getattr(btn, "type", None)
+        src = bt if bt is not None else btn
+        cname = type(src).__name__
+        data = getattr(src, "data", None)
+        url = getattr(src, "url", None)
+        if "Callback" in cname or (data is not None and url is None and "Url" not in cname):
+            if isinstance(data, (bytes, bytearray)):
+                data = bytes(data).decode("utf-8", errors="ignore")
+            out["data"] = data if data is not None else ""
+        elif "SwitchInline" in cname or "SwitchInline" in type(btn).__name__:
+            q = getattr(src, "query", None) or getattr(btn, "query", "") or ""
+            out["switch_inline_query_current_chat" if getattr(src, "same_peer", False) else "switch_inline_query"] = q
+            out["input"] = q
+        elif url:
+            out["url"] = url
+        elif "Copy" in cname:
+            out["copy"] = getattr(src, "copy_text", "") or ""
+        else:
+            # request_phone / geo / plain KeyboardButton etc. cannot work inline
+            out["data"] = text
+        return out
+
+    def _flatten_tl_markup(self, markup):
+        """Telethon ReplyInlineMarkup / InlineKeyboardMarkup / Button lists -> rows of dicts."""
+        rows = getattr(markup, "rows", None)
+        if rows is None:
+            return markup
+        out = []
+        for row in rows:
+            items = getattr(row, "buttons", row)
+            conv = [self._tl_button_to_dict(b) for b in items]
+            conv = [c for c in conv if c]
+            if conv:
+                out.append(conv)
+        return out
+
     def _normalize_markup(
         self: "InlineManager", reply_markup: HikkariReplyMarkup
     ) -> list[list[dict[str, typing.Any]]]:
@@ -596,6 +657,23 @@ class Utils(InlineUnit):
         """
         if reply_markup is None:
             return []
+
+        # Telethon-style objects (ReplyInlineMarkup, Button.inline, ...)
+        if not isinstance(reply_markup, (list, tuple, dict)):
+            reply_markup = self._flatten_tl_markup(reply_markup)
+        if isinstance(reply_markup, (list, tuple)):
+            _conv = []
+            for _row in reply_markup:
+                if isinstance(_row, (list, tuple)):
+                    _r = [self._tl_button_to_dict(b) if not isinstance(b, dict) else b for b in _row]
+                    _conv.append([b for b in _r if b])
+                elif isinstance(_row, dict):
+                    _conv.append(_row)
+                else:
+                    _b = self._tl_button_to_dict(_row)
+                    if _b:
+                        _conv.append([_b])
+            reply_markup = _conv
 
         # Bot API / aiogram keyboard object
         if not isinstance(reply_markup, (list, dict)):
@@ -1475,7 +1553,12 @@ class Utils(InlineUnit):
         if buttons is None:
             buttons = []
 
-        if not isinstance(buttons, (list, dict)):
+        if not isinstance(buttons, (list, tuple, dict)) and not (
+            hasattr(buttons, "rows")
+            or hasattr(buttons, "inline_keyboard")
+            or hasattr(buttons, "button")
+            or hasattr(buttons, "to_dict")
+        ):
             logger.error(
                 "Reply markup ommited because passed type is not valid (%s)",
                 type(buttons),

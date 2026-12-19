@@ -622,6 +622,26 @@ async def answer(
     if isinstance(message, list) and message:
         message = message[0]
 
+    # Telethon-style `buttons=` / Button.inline objects (Hikka/Heroku/GeekTG modules)
+    if reply_markup is None and kwargs.get("buttons") is not None:
+        reply_markup = kwargs.pop("buttons")
+    else:
+        kwargs.pop("buttons", None)
+    if reply_markup is not None and not isinstance(reply_markup, (list, dict)):
+        try:
+            reply_markup = message.client.loader.inline._normalize_markup(reply_markup)
+        except Exception:
+            logger.debug("reply_markup normalize failed", exc_info=True)
+    elif isinstance(reply_markup, list) and reply_markup and any(
+        not isinstance(b, dict)
+        for row in reply_markup
+        for b in (row if isinstance(row, (list, tuple)) else [row])
+    ):
+        try:
+            reply_markup = message.client.loader.inline._normalize_markup(reply_markup)
+        except Exception:
+            logger.debug("reply_markup normalize failed", exc_info=True)
+
     # Non-Premium: never leave custom-emoji tags in classic HTML (they show empty/broken)
     try:
         _me = getattr(getattr(message, "client", None), "hikkari_me", None)
