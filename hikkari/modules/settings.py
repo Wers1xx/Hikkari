@@ -346,6 +346,11 @@ class CoreMod(loader.Module):
         )
 
     async def client_ready(self):
+        with contextlib.suppress(Exception):
+            old = getattr(self, "_premium_task", None)
+            if old is not None and not old.done():
+                old.cancel()
+            self._premium_task = asyncio.ensure_future(self._premium_watch())
         try:
             self._db.set("hikkari.rich", "enabled", bool(self.config["rich_mode"]))
             self._db.set("hikkari.rich", "template", str(self.config["rich_template"] or "{text}"))
@@ -1108,17 +1113,11 @@ class CoreMod(loader.Module):
         await utils.answer(message, text)
 
     async def on_config_change(self, option=None, value=None):
-        """Apply rich_mode immediately — no restart required."""
+        """Apply rich_mode: persist flags and restart so built-in forms are rebuilt."""
         try:
             enabled = bool(self.config.get("rich_mode"))
-            me = getattr(getattr(self, "_client", None), "hikkari_me", None)
-            if enabled and me is not None and not getattr(me, "premium", False):
-                self.config["rich_mode"] = False
-                enabled = False
-                logger.warning(
-                    "rich_mode disabled: Telegram Premium required for Rich Messages"
-                )
-            # Write both namespaces so can_use_rich() sees it without restart
+            previous = bool(self._db.get("hikkari.rich", "enabled", False))
+            # Write both namespaces so can_use_rich() sees it after restart
             self._db.set("hikkari.rich", "enabled", enabled)
             self._db.set("Settings", "rich_mode", enabled)
             self._db.set(
@@ -1134,9 +1133,43 @@ class CoreMod(loader.Module):
                     self._db.set(self.__class__.__name__, "config", conf)
             except Exception:
                 pass
-            logger.info("rich_mode live → %s", enabled)
+            logger.info("rich_mode → %s (was %s)", enabled, previous)
+            if enabled != previous:
+                self._rich_restart_task = asyncio.ensure_future(
+                    self._restart_for_rich(enabled)
+                )
         except Exception:
             logger.debug("on_config_change rich_mode failed", exc_info=True)
+
+    async def _restart_for_rich(self, enabled: bool):
+        """Rich mode changes the way every built-in form is built: restart."""
+        await asyncio.sleep(1.5)
+        with contextlib.suppress(Exception):
+            self._db.save()
+        try:
+            await self.invoke("restart", "-f", peer="me")
+        except Exception:
+            logger.exception("rich_mode restart failed")
+
+    async def _premium_watch(self):
+        """Keep client.hikkari_me.premium fresh: buying/losing Premium needs no restart."""
+        while True:
+            try:
+                await asyncio.sleep(60)
+                client = self._client
+                me = await client.get_me()
+                if me is None:
+                    continue
+                old = bool(getattr(getattr(client, "hikkari_me", None), "premium", False))
+                new = bool(getattr(me, "premium", False))
+                client.hikkari_me = me
+                client.hikka_me = me
+                if old != new:
+                    logger.info("Telegram Premium status changed: %s -> %s", old, new)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.debug("premium watch failed", exc_info=True)
 
 
     # ─── .ubproc — internal process / resource panel ─────────────────────────

@@ -742,6 +742,45 @@ class UpdaterMod(loader.Module):
         return w
 
 
+    async def _send_owner_notice_http(self, text: str, chat_id: int):
+        token = None
+        with contextlib.suppress(Exception):
+            token = getattr(self.inline, "_token", None) or getattr(
+                self.inline, "token", None
+            )
+        if not token:
+            with contextlib.suppress(Exception):
+                token = self._db.get("hikkari.inline", "bot_token", None) or self._db.get(
+                    "hikka.inline", "bot_token", None
+                )
+        if not token:
+            return None
+        payload = {
+            "chat_id": chat_id,
+            "text": text,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": True,
+            "reply_markup": {"inline_keyboard": self._markup_rows()},
+        }
+        try:
+            timeout = aiohttp.ClientTimeout(total=20)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.post(
+                    f"https://api.telegram.org/bot{token}/sendMessage", json=payload
+                ) as resp:
+                    data = await resp.json(content_type=None)
+            if data.get("ok"):
+                class _Msg:
+                    pass
+                m = _Msg()
+                m.message_id = (data.get("result") or {}).get("message_id")
+                m.id = m.message_id
+                return m
+            logger.warning("Bot API update notify failed: %s", data)
+        except Exception:
+            logger.warning("Bot API update notify request failed", exc_info=True)
+        return None
+
     async def _send_owner_notice(self, text: str, reply_markup=None) -> object | None:
         """Notify owner in bot PM with buttons (Heroku-style)."""
         import re as _re
@@ -761,7 +800,14 @@ class UpdaterMod(loader.Module):
         text = _to_bot_html(text)
         chat_id = int(self.tg_id)
 
-        # Prefer Telethon bot client + generate_markup (working callbacks)
+        # Update/Diff notice: send through Bot API with an explicit inline_keyboard,
+        # this is the only path where both buttons are guaranteed to be present.
+        if reply_markup is None or reply_markup == getattr(self, "_last_markup", None):
+            m = await self._send_owner_notice_http(text, chat_id)
+            if m is not None:
+                return m
+
+        # Telethon bot client + generate_markup (fallback)
         bot = getattr(self.inline, "bot", None)
         if bot is not None:
             kwargs = {
@@ -887,7 +933,7 @@ class UpdaterMod(loader.Module):
             if commits_raw:
                 with contextlib.suppress(Exception):
                     text = await self._build_update_notice(current, pending, commits_raw)
-                    m = await self._send_owner_notice(text, reply_markup=self._markup())
+                    m = await self._send_owner_notice(text)
             if m is None:
                 text = self.strings["update_required"].format(
                     current[:6],
@@ -898,7 +944,7 @@ class UpdaterMod(loader.Module):
                     ),
                     changelog,
                 )
-                m = await self._send_owner_notice(text, reply_markup=self._markup())
+                m = await self._send_owner_notice(text)
             if m is None:
                 logger.warning("update notice not delivered — will retry next poll")
                 return
