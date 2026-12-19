@@ -389,6 +389,10 @@ class UpdaterMod(loader.Module):
                 "text": self._ui("diff"),
                 "data": "hikkari/upd_diff",
             },
+            {
+                "text": self._ui("ignore"),
+                "data": "hikkari/ignore_upd",
+            },
         ]
         try:
             return self.inline.generate_markup(buttons)
@@ -398,10 +402,11 @@ class UpdaterMod(loader.Module):
     def _markup_rows(self) -> list:
         """Raw rows for Bot API inline_keyboard."""
         return [
+            [{"text": self._ui("update"), "callback_data": "hikkari/update"}],
             [
-                {"text": self._ui("update"), "callback_data": "hikkari/update"},
                 {"text": self._ui("diff"), "callback_data": "hikkari/upd_diff"},
-            ]
+                {"text": self._ui("ignore"), "callback_data": "hikkari/ignore_upd"},
+            ],
         ]
 
     # ---------- localized update notice ----------
@@ -409,6 +414,7 @@ class UpdaterMod(loader.Module):
         "title": "Hikkari update available",
         "update": "🔄 Update",
         "diff": "📄 Diff",
+        "ignore": "🚫 Ignore",
         "more": "…and {} more commits",
         "diff_title": "What changed in this update",
         "files": "files",
@@ -419,6 +425,7 @@ class UpdaterMod(loader.Module):
         "title": "Доступно обновление Hikkari",
         "update": "🔄 Обновить",
         "diff": "📄 Diff",
+        "ignore": "🚫 Игнорировать",
         "more": "…и ещё {} коммитов",
         "diff_title": "Что изменилось в этом обновлении",
         "files": "файлов",
@@ -988,7 +995,10 @@ class UpdaterMod(loader.Module):
             self.set("ignore_permanent", latest)
             self.set("last_notified", latest)
             self._notified = latest
-            await self.inline.bot(call.answer(self.strings["latest_disabled"]))
+            with contextlib.suppress(Exception):
+                await call.answer(self.strings["latest_disabled"])
+            with contextlib.suppress(Exception):
+                await call.delete()
             return
 
         await self._delete_all_upd_messages()

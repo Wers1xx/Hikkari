@@ -626,7 +626,7 @@ class Form(InlineUnit):
             # Custom emoji of an inline result are only rendered after the bot
             # edits the message itself (same as for plain-text forms).
             with contextlib.suppress(Exception):
-                await asyncio.sleep(0.2)
+                await asyncio.sleep(0.05)
                 await msg.edit(
                     rich_message=rich_message,
                     reply_markup=(
@@ -644,7 +644,7 @@ class Form(InlineUnit):
         ):
             with contextlib.suppress(Exception):
                 if needs_premium_emoji_pre_edit:
-                    await asyncio.sleep(0.2)
+                    await asyncio.sleep(0.05)
                 await msg.edit(
                     text,
                     reply_markup=(

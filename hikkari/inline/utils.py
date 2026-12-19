@@ -178,7 +178,14 @@ class Utils(InlineUnit):
             for button in row:
                 try:
                     # Heroku-compatible: plain text + optional style + icon (document_id)
-                    btn_kwargs = {"text": str(button.get("text") or "•")}
+                    _raw_txt = str(button.get("text") or "•")
+                    try:
+                        from ..utils.emoji_prem import prem_btn_text
+
+                        _raw_txt = prem_btn_text(_raw_txt) or _raw_txt
+                    except Exception:
+                        _raw_txt = re.sub(r"<[^>]+>", "", _raw_txt)
+                    btn_kwargs = {"text": _raw_txt.strip() or "•"}
                     _st = self._get_button_style(button)
                     if _st:
                         btn_kwargs["style"] = _st
@@ -314,7 +321,7 @@ class Utils(InlineUnit):
                     continue
                 raw = str(button.get("text") or "•")
                 try:
-                    from .emoji_prem import prem_btn_text
+                    from ..utils.emoji_prem import prem_btn_text
                     text = prem_btn_text(raw)
                 except Exception:
                     text = re.sub(
