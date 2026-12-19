@@ -18,12 +18,15 @@
 
 import asyncio
 import contextlib
+import contextvars
 import functools
 import io
 import itertools
 import logging
 import os
 import re
+import time
+import traceback
 import typing
 from collections.abc import Callable
 from copy import deepcopy
@@ -51,6 +54,9 @@ TG_EMOJI_RE = re.compile(
     r"<tg-emoji\b[^>]*\bemoji-id\s*=\s*['\"]?\d+['\"]?[^>]*>(.*?)</tg-emoji>",
     flags=re.IGNORECASE | re.DOTALL,
 )
+
+
+_EDIT_HELD: contextvars.ContextVar = contextvars.ContextVar("hikkari_edit_held", default=frozenset())
 
 
 class Utils(InlineUnit):
@@ -829,7 +835,59 @@ class Utils(InlineUnit):
             )
         return text
 
-    async def _edit_unit(
+    async def _edit_unit(self: "InlineManager", *args, **kwargs) -> bool:
+        """Serialise edits of one unit and drop immediate exact duplicates.
+
+        Several code paths may edit the same inline message at nearly the same
+        time (open pre-edit, module's own edit, pagination, ttl). Concurrent
+        edits could land in any order (premium emoji appearing/disappearing),
+        so they are applied strictly one after another.
+        """
+        unit_id = kwargs.get("unit_id")
+        held = _EDIT_HELD.get()
+        if not unit_id or unit_id in held:
+            return await self._edit_unit_impl(*args, **kwargs)
+
+        locks = self.__dict__.setdefault("_edit_locks", {})
+        lock = locks.get(unit_id)
+        if lock is None:
+            lock = locks[unit_id] = asyncio.Lock()
+
+        sig = None
+        with contextlib.suppress(Exception):
+            sig = hash(
+                repr(
+                    (
+                        args[:2],
+                        {
+                            k: v
+                            for k, v in kwargs.items()
+                            if k in ("rich_message", "photo", "gif", "file", "video", "audio")
+                        },
+                    )
+                )
+            )
+        async with lock:
+            last = self.__dict__.setdefault("_edit_last", {}).get(unit_id)
+            now = time.monotonic()
+            if sig is not None and last and last[0] == sig and now - last[1] < 1.0 and last[2]:
+                logger.debug("edit_unit %s: identical edit skipped", unit_id)
+                return True
+            token = _EDIT_HELD.set(held | {unit_id})
+            try:
+                if logger.isEnabledFor(logging.DEBUG):
+                    caller = "/".join(
+                        f"{os.path.basename(f.filename)}:{f.lineno}"
+                        for f in traceback.extract_stack(limit=6)[:-1]
+                    )
+                    logger.debug("edit_unit %s via %s", unit_id, caller)
+                ok = await self._edit_unit_impl(*args, **kwargs)
+            finally:
+                _EDIT_HELD.reset(token)
+            self._edit_last[unit_id] = (sig, time.monotonic(), bool(ok))
+            return ok
+
+    async def _edit_unit_impl(
         self: "InlineManager",
         text: str | None = None,
         reply_markup: HikkariReplyMarkup | None = None,
