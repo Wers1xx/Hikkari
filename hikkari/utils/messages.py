@@ -622,7 +622,6 @@ async def answer(
     if isinstance(message, list) and message:
         message = message[0]
 
-    # Telethon-style `buttons=` / Button.inline objects (Hikka/Heroku/GeekTG modules)
     if reply_markup is None and kwargs.get("buttons") is not None:
         reply_markup = kwargs.pop("buttons")
     else:

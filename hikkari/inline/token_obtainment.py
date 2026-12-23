@@ -544,8 +544,6 @@ class TokenObtainment(InlineUnit):
             logger.info("Inline bot skipped by user (nobot)")
             return False
 
-        # Creating a NEW bot needs the user's consent (yesbot). Connecting to a bot
-        # that already exists at BotFather does not — it happens silently below.
         allow_create = bool(self._db.get("hikkari.inline", "allow_auto_create", False))
 
         async def _no_bot_found():
@@ -655,7 +653,6 @@ class TokenObtainment(InlineUnit):
                     _un = button.text.strip("@")
                     _flag = f"inline_mode_ok_{_un}"
                     if not self._db.get("hikkari.inline", _flag, False):
-                        # first time we see this bot: enable inline once
                         for msg in [
                             "/setinline",
                             button.text,

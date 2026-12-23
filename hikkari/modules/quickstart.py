@@ -197,7 +197,6 @@ class Quickstart(loader.Module):
                 "use .ch_bot_token for inline bot."
             )
 
-        # Do not block module loading: the bot asks in PM once it is ready
         self._join_task = asyncio.ensure_future(self._ask_join())
 
         self.mark = lambda: [

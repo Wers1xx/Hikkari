@@ -410,7 +410,6 @@ class UpdaterMod(loader.Module):
             ],
         ]
 
-    # ---------- localized update notice ----------
     _UI_BASE = {
         "title": "Hikkari update available",
         "update": "🔄 Update",
@@ -834,14 +833,11 @@ class UpdaterMod(loader.Module):
         text = _to_bot_html(text)
         chat_id = int(self.tg_id)
 
-        # Update/Diff notice: send through Bot API with an explicit inline_keyboard,
-        # this is the only path where both buttons are guaranteed to be present.
         if reply_markup is None or reply_markup == getattr(self, "_last_markup", None):
             m = await self._send_owner_notice_http(text, chat_id)
             if m is not None:
                 return m
 
-        # Telethon bot client + generate_markup (fallback)
         bot = getattr(self.inline, "bot", None)
         if bot is not None:
             kwargs = {

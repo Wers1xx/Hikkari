@@ -1195,7 +1195,6 @@ class LoaderMod(loader.Module):
 
                     return MODULE_LOADING_FAILED
 
-            # Start downloading right away; the "installing" edit runs alongside.
             fetch_task = asyncio.ensure_future(self._fetch_module_source(url))
             try:
                 if message and not getattr(self, "_quiet_install", False):
@@ -2072,8 +2071,6 @@ class LoaderMod(loader.Module):
             except TypeError:
                 pass
 
-            # Libraries first, module second: scan the module's top-level imports
-            # and install whatever is missing before the module is executed.
             try:
                 for _pkg in await asyncio.get_event_loop().run_in_executor(
                     None, loader.scan_missing_imports, doc
@@ -2503,7 +2500,6 @@ class LoaderMod(loader.Module):
             return await self._client.get_entity(developer)
 
         try:
-            # Only used for the "subscribe" suggestion: never stall the install on it
             developer_entity = await asyncio.wait_for(_lookup_developer(), timeout=3)
         except Exception:
             developer_entity = None
@@ -3261,7 +3257,6 @@ class LoaderMod(loader.Module):
         self.fully_loaded = True
         return len(loaded)
 
-    # ---------- failed modules (list / retry / unload without restart) ----------
     _FM_TEXT = {
         "ru": {
             "title": "⚠️ <b>Модули, которые не загрузились при старте</b>",
@@ -3362,7 +3357,6 @@ class LoaderMod(loader.Module):
         label = "<core {}>" if origin == "<core>" else "<file {}>"
 
         try:
-            # libraries first, module second
             reqs = []
             with contextlib.suppress(TypeError, AttributeError):
                 reqs += [
@@ -3379,7 +3373,6 @@ class LoaderMod(loader.Module):
                     if any(r.lower().startswith("aiogram") for r in reqs):
                         loader.purge_aiogram_shim()
 
-            # drop a half-registered previous attempt
             with contextlib.suppress(Exception):
                 prev = sys.modules.pop(module_name, None)
                 if prev is not None:
@@ -3442,7 +3435,6 @@ class LoaderMod(loader.Module):
             module_name = f"{loader.__package__}.{loader.MODULES_NAME}.{stem}"
             with contextlib.suppress(Exception):
                 sys.modules.pop(module_name, None)
-            # a module that cannot load must not fail again on every start
             if os.path.abspath(info["path"]).startswith(
                 os.path.abspath(loader.LOADED_MODULES_DIR)
             ):

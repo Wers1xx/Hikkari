@@ -410,9 +410,6 @@ class Events(InlineUnit):
             else call.data
         )
         user_id = call.sender_id
-        # Telethon exposes the inline message id only as call.query.msg_id.
-        # Surface it as call.inline_message_id so every later check
-        # (InlineCall vs BotInlineCall, unit binding) sees an inline press.
         with contextlib.suppress(Exception):
             if getattr(call, "inline_message_id", None) is None:
                 _q = getattr(call, "query", None)
@@ -829,8 +826,6 @@ class Events(InlineUnit):
                     await call.answer("Error", show_alert=True)
                 return
 
-        # chosen_inline_result was lost/late: bind the clicked inline message to the
-        # only form that still has no inline_message_id, so form.edit() works.
         with contextlib.suppress(Exception):
             _cmid = getattr(call, "inline_message_id", None) or getattr(
                 call, "inlineMessageId", None
@@ -847,7 +842,6 @@ class Events(InlineUnit):
                         and u.get("inline_message_id") is None
                     ]
                     if _cand:
-                        # several pending forms: the newest one is the one being used
                         _cand[-1]["inline_message_id"] = _cmid
 
         for func in self._allmodules.callback_handlers.values():
@@ -857,7 +851,6 @@ class Events(InlineUnit):
                 logger.exception("callback security check failed")
                 _sec_ok = False
             if not _sec_ok:
-                # owner / co-owners may always press buttons of their own messages
                 with contextlib.suppress(Exception):
                     _sec_ok = bool(self._inline_user_allowed(user_id))
             if not _sec_ok:

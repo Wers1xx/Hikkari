@@ -117,7 +117,6 @@ class Utils(InlineUnit):
         for row in map_:
             for button in row:
                 if not isinstance(button, dict):
-                    # try convert objects with to_dict
                     try:
                         if hasattr(button, "to_dict"):
                             button = self._normalize_button_dict(button.to_dict())
@@ -290,8 +289,6 @@ class Utils(InlineUnit):
 
             markup.append(line)
 
-        # Persist mutated buttons (with _callback_data) so Bot API keyboard path
-        # can see them. _normalize_markup may return new dict copies.
         if isinstance(markup_obj, str) and markup_obj in getattr(self, "_units", {}):
             try:
                 self._units[markup_obj]["buttons"] = map_
@@ -309,8 +306,6 @@ class Utils(InlineUnit):
         """
         if not markup_obj:
             return None
-        # Make sure callback buttons got `_callback_data` and handlers are registered,
-        # otherwise they are silently dropped below (buttons "disappear").
         with contextlib.suppress(Exception):
             self._generate_markup(markup_obj)
         if isinstance(markup_obj, str):
@@ -362,7 +357,6 @@ class Utils(InlineUnit):
                 elif "copy" in button:
                     item["copy_text"] = {"text": button["copy"]}
                 elif button.get("action") == "close":
-                    # close without prior generate_markup — use stable token
                     cd = button.get("_callback_data") or f"close/{utils.rand(12)}"
                     button["_callback_data"] = cd
                     item["callback_data"] = str(cd)
@@ -370,7 +364,6 @@ class Utils(InlineUnit):
                     if button.get("_callback_data"):
                         item["callback_data"] = str(button["_callback_data"])
                     elif "callback" in button:
-                        # last resort: should not happen after generate_markup
                         continue
                     else:
                         continue
@@ -602,7 +595,6 @@ class Utils(InlineUnit):
         KeyboardButton*/KeyboardInlineButton) into a Hikka button dict."""
         if isinstance(btn, dict):
             return btn
-        # telethon.tl.custom.Button wraps the real button in `.button`
         inner = getattr(btn, "button", None)
         if inner is not None and not isinstance(inner, (str, bytes)):
             btn = inner
@@ -620,7 +612,6 @@ class Utils(InlineUnit):
                         "bg_success": "success",
                     }[_k]
                     break
-        # layer >= 230: KeyboardInlineButton(text, type=InlineButtonType*)
         bt = getattr(btn, "type", None)
         src = bt if bt is not None else btn
         cname = type(src).__name__
@@ -639,7 +630,6 @@ class Utils(InlineUnit):
         elif "Copy" in cname:
             out["copy"] = getattr(src, "copy_text", "") or ""
         else:
-            # request_phone / geo / plain KeyboardButton etc. cannot work inline
             out["data"] = text
         return out
 
@@ -671,7 +661,6 @@ class Utils(InlineUnit):
         if reply_markup is None:
             return []
 
-        # Telethon-style objects (ReplyInlineMarkup, Button.inline, ...)
         if not isinstance(reply_markup, (list, tuple, dict)):
             reply_markup = self._flatten_tl_markup(reply_markup)
         if isinstance(reply_markup, (list, tuple)):
@@ -688,7 +677,6 @@ class Utils(InlineUnit):
                         _conv.append([_b])
             reply_markup = _conv
 
-        # Bot API / aiogram keyboard object
         if not isinstance(reply_markup, (list, dict)):
             for attr in ("inline_keyboard", "keyboard", "to_python", "to_dict"):
                 if hasattr(reply_markup, attr):
@@ -712,14 +700,12 @@ class Utils(InlineUnit):
             ):
                 reply_markup = reply_markup.get("keyboard") or []
             else:
-                # single button — keep same object
                 self._normalize_button_dict(reply_markup, inplace=True)
                 return [[reply_markup]]
 
         if not isinstance(reply_markup, list):
             return []
 
-        # flat list of buttons -> one row
         if reply_markup and any(isinstance(i, dict) for i in reply_markup) and not any(
             isinstance(i, (list, tuple)) for i in reply_markup
         ):
@@ -731,7 +717,6 @@ class Utils(InlineUnit):
         rows = []
         for row in reply_markup:
             if isinstance(row, dict):
-                # mutate aliases in place, keep same object
                 self._normalize_button_dict(row, inplace=True)
                 rows.append([row])
             elif isinstance(row, (list, tuple)):
@@ -752,7 +737,6 @@ class Utils(InlineUnit):
         if not isinstance(button, dict):
             return button
         b = button if inplace else dict(button)
-        # callback_data -> data (Bot API)
         if "callback_data" in b and "data" not in b and "callback" not in b:
             b["data"] = b.pop("callback_data")
         elif "callback_data" in b and "data" not in b:
@@ -950,15 +934,11 @@ class Utils(InlineUnit):
             rm = rich_message
         elif _is_rich_unit and text is None and photo is None and gif is None \
                 and file is None and video is None and audio is None:
-            # markup-only / empty edit on a Rich unit (button click, Close, pagination):
-            # re-render the stored Rich payload instead of failing.
             if _u_rich.get("type") == "rich":
                 rm = _u_rich.get("rich_html") or _u_rich.get("rich_message")
             else:
                 rm = _u_rich.get("rich_message") or _u_rich.get("rich_html")
         elif _is_rich_unit and _u_rich.get("type") == "rich" and isinstance(text, str):
-            # Plain text pushed into a Rich-only unit: keep it Rich (classic edit of
-            # an inline Rich message is rejected by Telegram and drops the keyboard).
             try:
                 from ..utils.rich_api import to_rich_compatible
                 rm = to_rich_compatible(
@@ -974,7 +954,6 @@ class Utils(InlineUnit):
                 if mid is None and unit_id and unit_id in self._units:
                     mid = self._units[unit_id].get("inline_message_id")
                     if mid is None and self._units[unit_id].get("type") in ("form", "rich"):
-                        # chosen_inline_result may still be in flight: wait a bit
                         for _ in range(40):
                             await asyncio.sleep(0.1)
                             if unit_id not in self._units:
@@ -998,8 +977,6 @@ class Utils(InlineUnit):
                 with contextlib.suppress(Exception):
                     kb = self.generate_markup(unit_id) if unit_id else None
 
-                # Rich HTML that already embeds <tg-button> rows: swap placeholder
-                # rows (`noop` data) for the registered ones, drop duplicates.
                 if isinstance(rm, str) and "<tg-button" in rm.lower():
                     with contextlib.suppress(Exception):
                         from ..utils.rich_api import merge_button_rows
@@ -1253,8 +1230,6 @@ class Utils(InlineUnit):
             return True
 
         if media is None and text is None:
-            # Nothing new to push (e.g. Close / pagination click with no payload):
-            # re-apply the unit's stored text so the keyboard is refreshed, never error.
             stored = unit.get("text") if unit else None
             if isinstance(stored, str) and stored.strip():
                 text = stored

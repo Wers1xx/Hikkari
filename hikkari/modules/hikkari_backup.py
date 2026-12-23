@@ -500,7 +500,6 @@ class HikkariBackupMod(loader.Module):
             return
         raw_text = file.decode()
         if self._is_foreign_backup(raw_text):
-            # Hikka / Heroku / Legacy / GeekTG dump: convert silently, keep data
             decoded_text = orjson.loads(self._convert(raw_text).getvalue().decode())
         decoded_text = self._protect_local_runtime(self._normalize_db_dict(decoded_text))
 
@@ -953,7 +952,6 @@ class HikkariBackupMod(loader.Module):
     def _convert(self, backup: str):
         """Convert foreign userbot DB dumps (Hikka / Heroku / Legacy) to Hikkari format."""
         fixed = backup
-        # Order matters: more specific first
         replacements = (
             (r'"geektg\.', r'"hikkari.'),
             (r'"friendly-telegram\.', r'"hikkari.'),
@@ -961,7 +959,6 @@ class HikkariBackupMod(loader.Module):
             (r"(heroku\.)(\S+\":)", r"hikkari.\2"),
             (r"(legacy\.)(\S+\":)", r"hikkari.\2"),
             (r"(hikka\.)(\S+\":)", r"hikkari.\2"),
-            # also plain package keys without trailing quote pattern variants
             (r'"heroku\.', r'"hikkari.'),
             (r'"legacy\.', r'"hikkari.'),
             (r'"hikka\.', r'"hikkari.'),
@@ -1365,7 +1362,6 @@ class HikkariBackupMod(loader.Module):
         def keep(owner: str, *keys):
             cur = self._db.get(owner, None)
             if not isinstance(cur, dict):
-                # flat get API: owner+key
                 section = db_data.setdefault(owner, {})
                 if not isinstance(section, dict):
                     db_data[owner] = {}
@@ -1383,7 +1379,6 @@ class HikkariBackupMod(loader.Module):
                 if k in cur and cur[k] is not None:
                     section[k] = cur[k]
 
-        # Inline bot identity
         keep(
             "hikkari.inline",
             "bot_token",
@@ -1393,17 +1388,14 @@ class HikkariBackupMod(loader.Module):
             "allow_auto_create",
             "setup_prompted",
         )
-        # Content / forums / assets channel
         keep("hikkari.forums", "channel_id", "forums_cache")
         keep("hikkari.main", "logchat", "log_chat", "logs_chat")
-        # Logger module may store logchat
         for owner in list(db_data.keys()):
             if not isinstance(owner, str):
                 continue
             if owner.endswith(".log") or "logger" in owner.lower() or owner == "hikkari.modules.logger":
                 keep(owner, "logchat", "log_chat", "logs_chat")
 
-        # Never import foreign tokens leftover keys
         for fk in ("hikka.inline", "heroku.inline", "legacy.inline"):
             db_data.pop(fk, None)
 
@@ -1427,7 +1419,6 @@ class HikkariBackupMod(loader.Module):
                 break
 
         if db_data is None:
-            # maybe only nested structure
             for name in names:
                 base_ = Path(name).name
                 if (
@@ -1446,7 +1437,6 @@ class HikkariBackupMod(loader.Module):
 
         db_data = self._normalize_db_dict(db_data)
 
-        # Modules: nested mods.zip or flat .py in archive
         mod_files = {}  # name -> bytes
         db_mods = None
 
@@ -1483,7 +1473,6 @@ class HikkariBackupMod(loader.Module):
         status_message = await utils.answer(message, self.strings["restoring_backup"])
         file = await reply.download_media(bytes)
         try:
-            # Plain JSON DB-only dump
             try:
                 raw = file.decode()
                 if raw.lstrip().startswith("{") or raw.lstrip().startswith("["):

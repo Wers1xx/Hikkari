@@ -267,7 +267,6 @@ IMPORT_PIP_ALIASES = {
     "zmq": "pyzmq",
 }
 
-# Top-level names that are provided by the userbot itself (never pip-installed)
 _PROVIDED_IMPORTS = frozenset(
     {
         "hikkari", "hikka", "heroku", "legacy", "geektg", "friendly_telegram",
@@ -374,7 +373,6 @@ def patched_import(name: str, *args, **kwargs):
             case s if s in ("legacy", "friendly_telegram", "geektg") or s.startswith(
                 ("legacy.", "friendly_telegram.", "geektg.")
             ):
-                # Legacy / GeekTG modules: `from legacy import loader` etc.
                 root, _, rest = name.partition(".")
                 return native_import(
                     "hikkari" + (("." + rest) if rest else ""), *args, **kwargs
@@ -397,7 +395,6 @@ def patched_import(name: str, *args, **kwargs):
             case s if s.startswith("hikkalls"):
                 return native_import(name, *args, **kwargs)
             case s if s == "heroku" or s.startswith("heroku."):
-                # Heroku-only modules: `from heroku import loader, utils` etc.
                 return native_import("hikkari" + name[6:], *args, **kwargs)
             case s if s.startswith("hikka"):
                 # hikka.* → hikkari.*  (legacy modules)
@@ -462,8 +459,6 @@ def _ensure_aiogram_shim():
         return
     except Exception:
         pass
-    # Real aiogram is installed on demand when a module needs it (see
-    # scan_missing_imports); this shim only keeps imports from crashing.
 
     import types as _t
 

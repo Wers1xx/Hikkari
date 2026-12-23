@@ -443,8 +443,6 @@ class Module:
         if not getattr(channel, "left", True):
             return True
 
-        # The inline bot may still be starting (client_ready runs before it):
-        # wait for it instead of failing silently.
         for _ in range(240):
             _inl = getattr(self, "inline", None)
             if (

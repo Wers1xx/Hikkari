@@ -357,9 +357,6 @@ def merge_button_rows(html: str, markup: list, unit_id: str = "") -> str:
             gen_rows.append(r)
     if not gen_rows:
         return html
-    # If the module ships its own <tg-button> rows it manages the keyboard itself:
-    # only swap placeholder rows for registered ones, never append extra rows
-    # (e.g. a hidden "\u00ad" button used to keep the form alive).
     append_missing = "<tg-button" not in html.lower()
     for g in gen_rows:
         key = _row_texts(g)

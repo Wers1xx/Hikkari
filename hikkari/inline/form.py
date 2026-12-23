@@ -594,8 +594,6 @@ class Form(InlineUnit):
             fb_ok = self._db.get("hikkari.inline", "inline_feedback_ok", None)
         wait_s = 0.8 if fb_ok is True else (0.12 if fb_ok is False else 0.35)
         if rich_message is not None:
-            # Rich forms are edited right after creation (hidden placeholder button,
-            # premium emoji): the edit needs inline_message_id, so wait for it.
             wait_s = max(wait_s, 4.0)
         try:
             await asyncio.wait_for(self._units[unit_id]["future"].wait(), timeout=wait_s)
@@ -623,8 +621,6 @@ class Form(InlineUnit):
         if inline_message_id and rich_message is not None and (
             needs_premium_emoji_pre_edit or self._has_premium_emoji(rich_message)
         ):
-            # Custom emoji of an inline result are only rendered after the bot
-            # edits the message itself (same as for plain-text forms).
             with contextlib.suppress(Exception):
                 await asyncio.sleep(0.05)
                 await msg.edit(
@@ -1009,8 +1005,6 @@ class Form(InlineUnit):
                 try:
                     from ..utils.rich_api import markup_to_tg_rows
                     import re as _re
-                    # Keep module-authored <tg-button*> (OpenDota / external modules).
-                    # Do NOT strip existing rows — that killed pagination in rich forms.
                     _mk = form.get("buttons") or []
                     if _mk and not form.get("pages"):
                         from ..utils.rich_api import merge_button_rows
@@ -1147,7 +1141,6 @@ class Form(InlineUnit):
                             self.generate_markup(uid)
                     try:
                         from ..utils.rich_api import markup_to_tg_rows
-                        # Preserve module-authored tg-buttons (OpenDota pagination etc.)
                         _mk = form.get("buttons") or []
                         if _mk:
                             from ..utils.rich_api import merge_button_rows

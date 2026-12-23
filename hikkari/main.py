@@ -1360,10 +1360,7 @@ class Hikkari:
             lambda t: t.exception() if not t.cancelled() and t.exception() else None
         )
 
-        # Heroku-style: send the started badge into Logs topic on every start
-        # (also after .restart, where HIKKARI_FAST_START is set)
         async def _delayed_badge(_client=client):
-            # Wait until logchat/topic exist (test.client_ready + channel)
             for attempt in range(60):
                 log_id = None
                 with contextlib.suppress(Exception):

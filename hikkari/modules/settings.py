@@ -344,7 +344,6 @@ class CoreMod(loader.Module):
             if old is not None and not old.done():
                 old.cancel()
             self._premium_task = asyncio.ensure_future(self._premium_watch())
-        # Rich mode is configured per module now; drop the retired global flag
         with contextlib.suppress(Exception):
             self._db.set("hikkari.rich", "enabled", False)
             self._db.set("Settings", "rich_mode", False)

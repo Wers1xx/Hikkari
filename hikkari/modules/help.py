@@ -792,7 +792,6 @@ class Help(loader.Module):
         # === Heroku 2.2 native Rich help (details sections) ===
 
         # Rich path is handled below via _send_help_pages / _send_help_rich
-        # (early rich_mode block removed — wrong layout)
 
         async def _send_help_rich(text_header: str, sections: list[tuple[str, str]]) -> bool:
             """
