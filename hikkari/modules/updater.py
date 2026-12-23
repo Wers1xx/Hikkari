@@ -18,6 +18,7 @@
 
 import ast
 import asyncio
+import html as html_mod
 import re
 from pathlib import Path
 import contextlib
@@ -613,28 +614,54 @@ class UpdaterMod(loader.Module):
                 )
             blocks.append("\n".join(block))
 
-        head = f"📄 <b>{utils.escape_html(self._ui('diff_title'))}</b>\n"
-        chunks, cur = [], head
-        for blk in blocks:
-            if len(cur) + len(blk) + 2 > 3800:
-                chunks.append(cur)
-                cur = ""
-            cur += "\n" + blk + "\n"
-        if cur.strip():
-            chunks.append(cur)
+        import io
 
+        plain = []
+        short = [f"📄 <b>{utils.escape_html(self._ui('diff_title'))}</b>"]
+        for c, t, files in zip(shown, titles, stats):
+            t = self._commit_msg(c)[0] if isinstance(t, Exception) else t
+            ins = sum(f.get("insertions", 0) for f in files.values())
+            dele = sum(f.get("deletions", 0) for f in files.values())
+            short.append(
+                f"<code>{c.hexsha[:7]}</code> {utils.escape_html(str(t))[:90]} "
+                f"<i>(+{ins} −{dele})</i>"
+            )
+        caption = short[0]
+        for line in short[1:]:
+            if len(caption) + len(line) + 1 > 980:
+                caption += f"\n<i>+{len(short) - 1 - caption.count(chr(10))}…</i>"
+                break
+            caption += "\n" + line
+
+        for blk in blocks:
+            plain.append(re.sub(r"<[^>]+>", "", blk.replace("</blockquote>", "\n")))
+        header = f"{self._ui('diff_title')}\n\n" + "\n\n".join(html_mod.unescape(x) for x in plain)
+        payload = (header + "\n\n" + "=" * 60 + "\n\n" + (full or "")).encode(
+            "utf-8", errors="replace"
+        )
+        f = io.BytesIO(payload)
+        f.name = f"hikkari-{commits[-1].hexsha[:7]}-{commits[0].hexsha[:7]}.diff"
+
+        rows = [
+            {"text": self._ui("update"), "data": "hikkari/update", "style": "primary"},
+            {"text": self._ui("ignore"), "data": "hikkari/ignore_upd"},
+        ]
+        try:
+            markup = self.inline.generate_markup(rows)
+        except Exception:
+            markup = None
         bot = self.inline.bot
         chat = int(self.tg_id)
-        for ch in chunks:
+        sent = None
+        try:
+            sent = await bot.send_document(
+                chat, f, caption=caption, reply_markup=markup
+            )
+        except Exception:
+            logger.exception("diff document send failed")
+        if sent is not None:
             with contextlib.suppress(Exception):
-                await bot.send_message(chat, ch, parse_mode="HTML", link_preview=False)
-        if full:
-            import io
-
-            f = io.BytesIO(full.encode("utf-8", errors="replace"))
-            f.name = f"hikkari-{commits[-1].hexsha[:7]}-{commits[0].hexsha[:7]}.diff"
-            with contextlib.suppress(Exception):
-                await bot.send_document(chat, f, caption=utils.escape_html(self._ui("diff_file")))
+                await call.delete()
 
     async def _send_update_widget(
         self,

@@ -137,15 +137,7 @@ class HikkariFindMod(loader.Module):
         self._install_lock = asyncio.Lock()
 
     def _sync_rich_flag(self):
-        try:
-            on = bool(self.config.get("rich_mode"))
-            self._db.set("hikkari.rich", "enabled", on)
-            conf = self._db.get(self.__class__.__name__, "config", {}) or {}
-            if isinstance(conf, dict):
-                conf["rich_mode"] = on
-                self._db.set(self.__class__.__name__, "config", conf)
-        except Exception:
-            pass
+        """rich_mode is read live from this module config; nothing to sync."""
 
 
     async def _load_index(self, force: bool = False) -> list[dict]:
@@ -432,7 +424,7 @@ class HikkariFindMod(loader.Module):
         use_rich = False
         with contextlib.suppress(Exception):
             from ..utils.rich import can_use_rich
-            use_rich = bool(can_use_rich(self._client, self._db))
+            use_rich = bool(can_use_rich(self._client, self._db, self.config))
 
         banner = self._banner()
 
@@ -625,7 +617,7 @@ class HikkariFindMod(loader.Module):
                     to_rich_compatible,
                     markup_to_tg_rows,
                 )
-                if can_use_rich(self._client, self._db):
+                if can_use_rich(self._client, self._db, self.config):
                     name_p = utils.escape_html(str(modname)[:64])
                     parts = [f"<h2>{name_p}</h2>"]
                     if mod_doc:

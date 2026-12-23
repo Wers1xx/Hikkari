@@ -313,13 +313,6 @@ class CoreMod(loader.Module):
     def __init__(self):
         self.config = loader.ModuleConfig(
             loader.ConfigValue(
-                "rich_mode",
-                False,
-                lambda: "Rich mode: premium emoji / blockquotes in built-in texts",
-                validator=loader.validators.Boolean(),
-                on_change=lambda: self.on_config_change(),
-            ),
-            loader.ConfigValue(
                 "rich_template",
                 "{text}",
                 lambda: "Rich template. Placeholders: {text}, {star}. Example: <blockquote>{text}</blockquote>",
@@ -351,16 +344,15 @@ class CoreMod(loader.Module):
             if old is not None and not old.done():
                 old.cancel()
             self._premium_task = asyncio.ensure_future(self._premium_watch())
+        # Rich mode is configured per module now; drop the retired global flag
+        with contextlib.suppress(Exception):
+            self._db.set("hikkari.rich", "enabled", False)
+            self._db.set("Settings", "rich_mode", False)
         try:
-            self._db.set("hikkari.rich", "enabled", bool(self.config["rich_mode"]))
             self._db.set("hikkari.rich", "template", str(self.config["rich_template"] or "{text}"))
         except Exception:
             pass
 
-    def _sync_rich_flag(self):
-        """Call after cfg change so rich_mode applies without restart."""
-        with contextlib.suppress(Exception):
-            self._db.set("hikkari.rich", "enabled", bool(self.config["rich_mode"]))
         # Restore aliases (with args) after all commands are registered
         with contextlib.suppress(Exception):
             stored = self.get("aliases", None)
@@ -1111,45 +1103,6 @@ class CoreMod(loader.Module):
         status = self.strings["rich_status_on"] if on else self.strings["rich_status_off"]
         text = self.strings["richhelp"].format(status=status, prefix=prefix)
         await utils.answer(message, text)
-
-    async def on_config_change(self, option=None, value=None):
-        """Apply rich_mode: persist flags and restart so built-in forms are rebuilt."""
-        try:
-            enabled = bool(self.config.get("rich_mode"))
-            previous = bool(self._db.get("hikkari.rich", "enabled", False))
-            # Write both namespaces so can_use_rich() sees it after restart
-            self._db.set("hikkari.rich", "enabled", enabled)
-            self._db.set("Settings", "rich_mode", enabled)
-            self._db.set(
-                "hikkari.rich",
-                "template",
-                str(self.config.get("rich_template") or "{text}"),
-            )
-            # Persist config dict used by ModuleConfig
-            try:
-                conf = self._db.get(self.__class__.__name__, "config", {}) or {}
-                if isinstance(conf, dict):
-                    conf["rich_mode"] = enabled
-                    self._db.set(self.__class__.__name__, "config", conf)
-            except Exception:
-                pass
-            logger.info("rich_mode → %s (was %s)", enabled, previous)
-            if enabled != previous:
-                self._rich_restart_task = asyncio.ensure_future(
-                    self._restart_for_rich(enabled)
-                )
-        except Exception:
-            logger.debug("on_config_change rich_mode failed", exc_info=True)
-
-    async def _restart_for_rich(self, enabled: bool):
-        """Rich mode changes the way every built-in form is built: restart."""
-        await asyncio.sleep(1.5)
-        with contextlib.suppress(Exception):
-            self._db.save()
-        try:
-            await self.invoke("restart", "-f", peer="me")
-        except Exception:
-            logger.exception("rich_mode restart failed")
 
     async def _premium_watch(self):
         """Keep client.hikkari_me.premium fresh: buying/losing Premium needs no restart."""

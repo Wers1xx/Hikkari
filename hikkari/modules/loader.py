@@ -86,6 +86,12 @@ class LoaderMod(loader.Module):
 
         self.config = loader.ModuleConfig(
             loader.ConfigValue(
+                "rich_mode",
+                True,
+                lambda: "Rich mode for module lists, search and install cards",
+                validator=loader.validators.Boolean(),
+            ),
+            loader.ConfigValue(
                 "MODULES_REPO",
                 "https://raw.githubusercontent.com/Wersixx/Wers1xx/main",
                 lambda: self.strings["repo_config_doc"],
@@ -472,7 +478,7 @@ class LoaderMod(loader.Module):
             )
             import html as html_mod
 
-            if not can_use_rich(self._client, self._db):
+            if not can_use_rich(self._client, self._db, self.config):
                 return False
 
             name = self._plain_cmd_doc(modname, str(modname))[:64]
@@ -680,7 +686,7 @@ class LoaderMod(loader.Module):
         try:
             from ..utils.rich import can_use_rich_any as can_use_rich
             from ..utils.rich_api import html_table
-            if not can_use_rich(self._client, self._db):
+            if not can_use_rich(self._client, self._db, self.config):
                 return False
             if not getattr(self.inline, "init_complete", False):
                 return False
@@ -703,6 +709,9 @@ class LoaderMod(loader.Module):
                     body = html_table(rows, header=("Command", "Description"))
                 doc = utils.escape_html((r.get("doc") or "")[:200])
                 inner = f"<p><i>{doc}</i></p>\n{body}" if doc else body
+                _dev = self._plain_cmd_doc(r.get("developer") or "", "")
+                if _dev:
+                    inner += f"\n<p>Developer: {self._linkify_developer(_dev[:120])}</p>"
                 parts.append(
                     f"<details><summary><b>{name}</b> ({len(rows)} cmds)</summary>\n"
                     f"{inner}\n</details>"
@@ -769,6 +778,7 @@ class LoaderMod(loader.Module):
                                     "ok": True,
                                     "rows": info.get("rows") or [],
                                     "doc": info.get("doc") or "",
+                                    "developer": info.get("developer") or "",
                                 }
                             )
                     if not await self._rich_batch_loaded(message, batch):
@@ -845,7 +855,7 @@ class LoaderMod(loader.Module):
         use_rich = False
         with contextlib.suppress(Exception):
             from ..utils.rich import can_use_rich_any as can_use_rich
-            use_rich = bool(can_use_rich(self._client, self._db))
+            use_rich = bool(can_use_rich(self._client, self._db, self.config))
 
         if edit and hasattr(message_or_call, "edit"):
             try:
@@ -931,7 +941,7 @@ class LoaderMod(loader.Module):
         use_rich = False
         with contextlib.suppress(Exception):
             from ..utils.rich import can_use_rich_any as can_use_rich
-            use_rich = bool(can_use_rich(self._client, self._db))
+            use_rich = bool(can_use_rich(self._client, self._db, self.config))
         if use_rich:
             try:
                 from ..utils.rich_api import markup_to_tg_rows, to_rich_compatible
@@ -1355,6 +1365,7 @@ class LoaderMod(loader.Module):
                         "ok": bool(ok),
                         "rows": info.get("rows") or [],
                         "doc": info.get("doc") or "",
+                        "developer": info.get("developer") or "",
                     }
                 )
             except Exception:
@@ -1777,7 +1788,7 @@ class LoaderMod(loader.Module):
             )
             import html as html_mod
 
-            if can_use_rich(self._client, self._db):
+            if can_use_rich(self._client, self._db, self.config):
                 name_p = self._plain_cmd_doc(modname, str(modname))[:64]
                 desc = self._plain_cmd_doc(mod_doc, "")[:400]
                 clean_rows = []
@@ -1802,6 +1813,11 @@ class LoaderMod(loader.Module):
                     parts.append(
                         f"<details><summary><b>Commands</b> ({len(clean_rows)})</summary>\n"
                         f"{table}\n</details>"
+                    )
+                dev_s = self._plain_cmd_doc(info.get("developer") if isinstance(info, dict) else "", "")
+                if dev_s:
+                    parts.append(
+                        f"<p><tg-emoji emoji-id=\"5400300524312483961\">❤️</tg-emoji> Developer: {self._linkify_developer(dev_s[:120])}</p>"
                     )
                 html = "\n".join(parts)
                 with contextlib.suppress(Exception):
@@ -1834,6 +1850,9 @@ class LoaderMod(loader.Module):
         for row in rows[:12]:
             if isinstance(row, (list, tuple)) and row:
                 lines.append(f"• <code>{utils.escape_html(str(row[0]))}</code>")
+        _dev = self._plain_cmd_doc(info.get("developer") if isinstance(info, dict) else "", "")
+        if _dev:
+            lines.append(f"<emoji document_id=5400300524312483961>❤️</emoji> Developer: {self._linkify_developer(_dev[:120])}")
         text = "\n".join(lines)
         with contextlib.suppress(Exception):
             await call.edit(
@@ -2503,6 +2522,7 @@ class LoaderMod(loader.Module):
                 "rows": rows,
                 "doc": plain_doc,
                 "ok": True,
+                "developer": str(developer_raw or ""),
             }
         except Exception:
             with contextlib.suppress(Exception):
@@ -2511,6 +2531,7 @@ class LoaderMod(loader.Module):
                     "rows": [],
                     "doc": "",
                     "ok": True,
+                    "developer": str(developer_raw or ""),
                 }
 
         if message is None:
@@ -2639,9 +2660,10 @@ class LoaderMod(loader.Module):
                     "rows": rows,
                     "doc": (inspect.getdoc(instance) or "")[:300] if instance.__doc__ else "",
                     "ok": True,
+                    "developer": str(developer_raw or ""),
                 }
             except Exception:
-                self._last_loaded = {"name": str(modname), "rows": [], "doc": "", "ok": True}
+                self._last_loaded = {"name": str(modname), "rows": [], "doc": "", "ok": True, "developer": str(developer_raw or "")}
             if quiet:
                 return True
             meta_b = None
@@ -2713,9 +2735,10 @@ class LoaderMod(loader.Module):
                 "rows": rows,
                 "doc": plain_doc,
                 "ok": True,
+                "developer": str(developer_raw or ""),
             }
         except Exception:
-            self._last_loaded = {"name": str(modname), "rows": [], "doc": "", "ok": True}
+            self._last_loaded = {"name": str(modname), "rows": [], "doc": "", "ok": True, "developer": str(developer_raw or "")}
 
         quiet = bool(quiet) or bool(getattr(self, "_quiet_install", False))
         if quiet:

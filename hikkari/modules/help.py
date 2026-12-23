@@ -109,16 +109,7 @@ class Help(loader.Module):
         )
 
     def _sync_rich_flag(self):
-        try:
-            on = bool(self.config.get("rich_mode"))
-            self._db.set("hikkari.rich", "enabled", on)
-            self._db.set("Help", "rich_mode", on)
-            conf = self._db.get(self.__class__.__name__, "config", {}) or {}
-            if isinstance(conf, dict):
-                conf["rich_mode"] = on
-                self._db.set(self.__class__.__name__, "config", conf)
-        except Exception:
-            pass
+        """rich_mode is read live from this module config; nothing to sync."""
 
     async def client_ready(self):
         # Overwrite stale Help config from old installs (▪️ / 🪐)

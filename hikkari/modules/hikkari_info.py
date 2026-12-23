@@ -211,7 +211,7 @@ class HikkariInfoMod(loader.Module):
         # Real <table> Rich Messages only via Bot API sendRichMessage in infocmd.
         try:
             from ..utils.rich import is_rich_enabled
-            if is_rich_enabled(getattr(self, "_db", None)):
+            if is_rich_enabled(getattr(self, "_db", None), self.config):
                 star = '<tg-emoji emoji-id="5283176512747507510">✨</tg-emoji>'
                 ver = data.get("version", "—")
                 bld = data.get("build", "—")
