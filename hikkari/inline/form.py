@@ -184,6 +184,7 @@ class Form(InlineUnit):
         audio: dict | str | None = None,
         silent: bool = False,
         rich_message: typing.Any = None,
+        reply_to: int | None = None,
     ) -> InlineMessage | bool:
         """
         Send inline form to chat
@@ -496,7 +497,7 @@ class Form(InlineUnit):
             "caller": message,
             "chat": None,
             "message_id": None,
-            "top_msg_id": utils.get_topic(message),
+            "top_msg_id": utils.get_topic(message) or reply_to,
             "uid": unit_id,
             "on_unload": on_unload,
             "future": Event(),
@@ -534,12 +535,13 @@ class Form(InlineUnit):
             return False
         except Exception as e:
             ename = type(e).__name__
-            soft = (
+            media_fail = (
                 "WebpageCurl" in ename
                 or "WebpageCurl" in str(e)
-                or "No query results" in str(e)
+                or (ename == "ValueError" and "was unsuccessful" in str(e))
             )
-            if "WebpageCurl" in ename or "WebpageCurl" in str(e):
+            soft = media_fail or "No query results" in str(e)
+            if media_fail:
                 unit = self._units.get(unit_id) or {}
                 for media_key in ("photo", "gif", "video", "file"):
                     bad_url = unit.get(media_key)
@@ -592,13 +594,16 @@ class Form(InlineUnit):
         with contextlib.suppress(Exception):
             fb_ok = self._db.get("hikkari.inline", "inline_feedback_ok", None)
         wait_s = 0.8 if fb_ok is True else (0.12 if fb_ok is False else 0.35)
+        if rich_message is not None:
+            wait_s = max(wait_s, 4.0)
         try:
             await asyncio.wait_for(self._units[unit_id]["future"].wait(), timeout=wait_s)
             with contextlib.suppress(Exception):
                 self._db.set("hikkari.inline", "inline_feedback_ok", True)
         except (asyncio.TimeoutError, KeyError):
-            with contextlib.suppress(Exception):
-                self._db.set("hikkari.inline", "inline_feedback_ok", False)
+            if rich_message is None:
+                with contextlib.suppress(Exception):
+                    self._db.set("hikkari.inline", "inline_feedback_ok", False)
             logger.debug(
                 "Inline form %s: no chosen_inline feedback in %.2fs — continue",
                 unit_id,
@@ -614,12 +619,29 @@ class Form(InlineUnit):
             inline_manager=self, unit_id=unit_id, inline_message_id=inline_message_id
         )
 
-        if inline_message_id and (
+        if inline_message_id and rich_message is not None and (
+            needs_premium_emoji_pre_edit or self._has_premium_emoji(rich_message)
+        ):
+            with contextlib.suppress(Exception):
+                await asyncio.sleep(0.05)
+                await msg.edit(
+                    rich_message=rich_message,
+                    reply_markup=(
+                        None
+                        if "<tg-button" in str(rich_message).lower()
+                        else (
+                            base_reply_markup
+                            if not isinstance(base_reply_markup, Placeholder)
+                            else reply_markup
+                        )
+                    ),
+                )
+        elif inline_message_id and (
             needs_premium_emoji_pre_edit or not isinstance(base_reply_markup, Placeholder)
         ):
             with contextlib.suppress(Exception):
                 if needs_premium_emoji_pre_edit:
-                    await asyncio.sleep(0.2)
+                    await asyncio.sleep(0.05)
                 await msg.edit(
                     text,
                     reply_markup=(
@@ -682,9 +704,9 @@ class Form(InlineUnit):
                 elif markup:
                     with contextlib.suppress(Exception):
                         self._generate_markup(markup)
-                btn_html = markup_to_tg_rows(markup, unit_id or "") if markup else ""
-                if btn_html:
-                    body = body + "\n" + btn_html
+                if markup:
+                    from ..utils.rich_api import merge_button_rows
+                    body = merge_button_rows(body, markup, unit_id or "")
                 if unit_id and unit_id in self._units:
                     self._units[unit_id]["rich_message"] = body
                     self._units[unit_id]["rich_html"] = body
@@ -754,9 +776,9 @@ class Form(InlineUnit):
                 with contextlib.suppress(Exception):
                     self._generate_markup(markup)
             if not page_list:
-                btn_html = markup_to_tg_rows(markup, unit_id) if markup else ""
-                if btn_html:
-                    body = body + "\n" + btn_html
+                if markup:
+                    from ..utils.rich_api import merge_button_rows
+                    body = merge_button_rows(body, markup, unit_id)
             else:
                 pass
             html = body
@@ -984,14 +1006,10 @@ class Form(InlineUnit):
                 try:
                     from ..utils.rich_api import markup_to_tg_rows
                     import re as _re
-                    # Keep module-authored <tg-button*> (OpenDota / external modules).
-                    # Do NOT strip existing rows — that killed pagination in rich forms.
                     _mk = form.get("buttons") or []
-                    _has_tg = "<tg-button" in (str(html) or "").lower()
-                    if not _has_tg:
-                        _btn_html = markup_to_tg_rows(_mk, uid or "")
-                        if _btn_html:
-                            html = str(html).rstrip() + "\n" + _btn_html
+                    if _mk and not form.get("pages"):
+                        from ..utils.rich_api import merge_button_rows
+                        html = merge_button_rows(str(html), _mk, uid or "")
                     form["rich_html"] = html
                 except Exception:
                     logger.debug("rich re-embed buttons failed", exc_info=True)
@@ -1124,13 +1142,12 @@ class Form(InlineUnit):
                             self.generate_markup(uid)
                     try:
                         from ..utils.rich_api import markup_to_tg_rows
-                        # Preserve module-authored tg-buttons (OpenDota pagination etc.)
                         _mk = form.get("buttons") or []
-                        _has_tg = "<tg-button" in (str(rich_value) or "").lower()
-                        if not _has_tg:
-                            _btn_html = markup_to_tg_rows(_mk, uid or "")
-                            if _btn_html:
-                                rich_value = str(rich_value).rstrip() + "\n" + _btn_html
+                        if _mk:
+                            from ..utils.rich_api import merge_button_rows
+                            rich_value = merge_button_rows(
+                                str(rich_value), _mk, uid or ""
+                            )
                     except Exception:
                         logger.debug(
                             "embed tg-buttons into rich form failed",

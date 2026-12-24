@@ -92,6 +92,15 @@ class HikkariConfigMod(loader.Module):
                 validator=loader.validators.String(),
             ),
             loader.ConfigValue(
+                "upload_provider",
+                "catbox",
+                lambda: "Host used to turn replied media into a banner link "
+                "(others are tried automatically if it fails)",
+                validator=loader.validators.Choice(
+                    ["catbox", "litterbox", "0x0", "uguu", "tmpfiles", "x0", "envs"]
+                ),
+            ),
+            loader.ConfigValue(
                 "media_quote",
                 True,
                 lambda: "Use quote/webpage media for config banner",
@@ -2170,6 +2179,62 @@ class HikkariConfigMod(loader.Module):
         return str(path.resolve())
 
 
+    async def _set_banner_from_media(self, message, reply, mod_name, instance, option):
+        from ..utils.uploader import upload_media
+
+        msg = await utils.answer(
+            message,
+            "<tg-emoji emoji-id=5386367538735104399>⏳</tg-emoji> <b>Загружаю медиа…</b>",
+        )
+        try:
+            data = await reply.download_media(bytes)
+        except Exception:
+            logger.exception("banner media download failed")
+            data = None
+        if not data:
+            await utils.answer(
+                msg or message,
+                "<tg-emoji emoji-id=5240241223632954241>🚫</tg-emoji> "
+                "<b>Не удалось скачать медиа</b>",
+            )
+            return
+        ext = ""
+        f = getattr(reply, "file", None)
+        if f is not None and getattr(f, "ext", None):
+            ext = f.ext if f.ext.startswith(".") else f".{f.ext}"
+        provider = self.config["upload_provider"]
+        url, used, errors = await upload_media(
+            data, f"banner_{getattr(reply, 'id', 0)}{ext or '.bin'}", provider
+        )
+        if not url:
+            await utils.answer(
+                msg or message,
+                "<tg-emoji emoji-id=5240241223632954241>🚫</tg-emoji> "
+                "<b>Не удалось загрузить медиа</b>\n<code>"
+                + utils.escape_html("\n".join(errors)[:600])
+                + "</code>",
+            )
+            return
+        try:
+            instance.config[option] = url
+        except Exception as e:
+            await utils.answer(
+                msg or message,
+                "<tg-emoji emoji-id=5240241223632954241>🚫</tg-emoji> "
+                f"<b>Не сохранено:</b> <code>{utils.escape_html(str(e))}</code>",
+            )
+            return
+        note = ""
+        if used != provider:
+            note = f"\n<i>{utils.escape_html(provider)} недоступен, использован {utils.escape_html(used)}</i>"
+        await utils.answer(
+            msg or message,
+            "<tg-emoji emoji-id=5256182535917940722>✅</tg-emoji> "
+            f"<b>{utils.escape_html(str(option))}</b> → <code>{utils.escape_html(url)}</code>\n"
+            f"<code>{utils.escape_html(mod_name)}</code>{note}",
+        )
+
+
     async def _configcmd_impl(self, message: Message):
         raw = utils.get_args_raw(message).strip()
         args_s = raw.split()
@@ -2246,6 +2311,19 @@ class HikkariConfigMod(loader.Module):
                     f"{meta}\n"
                     "<i>Отправка без повторной загрузки</i>",
                 )
+                return
+
+        if reply and len(args_s) >= 2 and getattr(reply, "media", None):
+            option = next(
+                (k for k in instance.config.keys() if str(k).lower() == args_s[1].lower()),
+                None,
+            )
+            if (
+                option is not None
+                and self._is_banner_option(str(option))
+                and not self._reply_has_audio(reply)
+            ):
+                await self._set_banner_from_media(message, reply, mod_name, instance, option)
                 return
 
         first_update = self._parse_config_update(

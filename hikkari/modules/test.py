@@ -363,7 +363,7 @@ class TestMod(loader.Module):
         _audio_banner = is_audio_banner(self.config.get("banner_url"))
         _rich = (
             not _audio_banner
-            and (bool(self.config.get("rich_mode")) or can_use_rich(self._client, self._db))
+            and bool(self.config.get("rich_mode"))
             and getattr(self.inline, "init_complete", False)
         )
         # Always measure real Telegram RTT (edit → network → ack), not local CPU
@@ -450,7 +450,7 @@ class TestMod(loader.Module):
             )
             if (
                 not _audio_banner
-                and (bool(self.config.get("rich_mode")) or can_use_rich(self._client, self._db))
+                and bool(self.config.get("rich_mode"))
                 and getattr(self.inline, "init_complete", False)
             ):
                 burl = pick_banner_url(self.config.get("banner_url"))
@@ -557,7 +557,7 @@ class TestMod(loader.Module):
                 )
                 if m:
                     return
-            elif bool(self.config.get("rich_mode")) or can_use_rich(self._client, self._db):
+            elif bool(self.config.get("rich_mode")):
                 logger.info("ping rich: inline bot not ready (.yesbot / .ch_bot_token)")
         except Exception:
             logger.warning("ping rich failed", exc_info=True)
@@ -683,7 +683,7 @@ class TestMod(loader.Module):
         text = "\n".join(lines)
 
         try:
-            if can_use_rich(self._client, self._db) and getattr(
+            if can_use_rich(self._client, self._db, self.config) and getattr(
                 self.inline, "init_complete", False
             ):
                 burl = pick_banner_url(self.config.get("banner_url"))
@@ -719,15 +719,7 @@ class TestMod(loader.Module):
         await utils.answer(message, text, skip_rich=True)
 
     def _sync_rich_flag(self):
-        try:
-            on = bool(self.config.get("rich_mode"))
-            self._db.set("hikkari.rich", "enabled", on)
-            conf = self._db.get(self.__class__.__name__, "config", {}) or {}
-            if isinstance(conf, dict):
-                conf["rich_mode"] = on
-                self._db.set(self.__class__.__name__, "config", conf)
-        except Exception:
-            pass
+        """rich_mode is read live from this module config; nothing to sync."""
 
     async def client_ready(self):
         self._content_channel_id = await utils.wait_for_content_channel(self._db)

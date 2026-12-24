@@ -313,13 +313,6 @@ class CoreMod(loader.Module):
     def __init__(self):
         self.config = loader.ModuleConfig(
             loader.ConfigValue(
-                "rich_mode",
-                False,
-                lambda: "Rich mode: premium emoji / blockquotes in built-in texts",
-                validator=loader.validators.Boolean(),
-                on_change=lambda: self.on_config_change(),
-            ),
-            loader.ConfigValue(
                 "rich_template",
                 "{text}",
                 lambda: "Rich template. Placeholders: {text}, {star}. Example: <blockquote>{text}</blockquote>",
@@ -346,16 +339,19 @@ class CoreMod(loader.Module):
         )
 
     async def client_ready(self):
+        with contextlib.suppress(Exception):
+            old = getattr(self, "_premium_task", None)
+            if old is not None and not old.done():
+                old.cancel()
+            self._premium_task = asyncio.ensure_future(self._premium_watch())
+        with contextlib.suppress(Exception):
+            self._db.set("hikkari.rich", "enabled", False)
+            self._db.set("Settings", "rich_mode", False)
         try:
-            self._db.set("hikkari.rich", "enabled", bool(self.config["rich_mode"]))
             self._db.set("hikkari.rich", "template", str(self.config["rich_template"] or "{text}"))
         except Exception:
             pass
 
-    def _sync_rich_flag(self):
-        """Call after cfg change so rich_mode applies without restart."""
-        with contextlib.suppress(Exception):
-            self._db.set("hikkari.rich", "enabled", bool(self.config["rich_mode"]))
         # Restore aliases (with args) after all commands are registered
         with contextlib.suppress(Exception):
             stored = self.get("aliases", None)
@@ -1107,36 +1103,25 @@ class CoreMod(loader.Module):
         text = self.strings["richhelp"].format(status=status, prefix=prefix)
         await utils.answer(message, text)
 
-    async def on_config_change(self, option=None, value=None):
-        """Apply rich_mode immediately — no restart required."""
-        try:
-            enabled = bool(self.config.get("rich_mode"))
-            me = getattr(getattr(self, "_client", None), "hikkari_me", None)
-            if enabled and me is not None and not getattr(me, "premium", False):
-                self.config["rich_mode"] = False
-                enabled = False
-                logger.warning(
-                    "rich_mode disabled: Telegram Premium required for Rich Messages"
-                )
-            # Write both namespaces so can_use_rich() sees it without restart
-            self._db.set("hikkari.rich", "enabled", enabled)
-            self._db.set("Settings", "rich_mode", enabled)
-            self._db.set(
-                "hikkari.rich",
-                "template",
-                str(self.config.get("rich_template") or "{text}"),
-            )
-            # Persist config dict used by ModuleConfig
+    async def _premium_watch(self):
+        """Keep client.hikkari_me.premium fresh: buying/losing Premium needs no restart."""
+        while True:
             try:
-                conf = self._db.get(self.__class__.__name__, "config", {}) or {}
-                if isinstance(conf, dict):
-                    conf["rich_mode"] = enabled
-                    self._db.set(self.__class__.__name__, "config", conf)
+                await asyncio.sleep(60)
+                client = self._client
+                me = await client.get_me()
+                if me is None:
+                    continue
+                old = bool(getattr(getattr(client, "hikkari_me", None), "premium", False))
+                new = bool(getattr(me, "premium", False))
+                client.hikkari_me = me
+                client.hikka_me = me
+                if old != new:
+                    logger.info("Telegram Premium status changed: %s -> %s", old, new)
+            except asyncio.CancelledError:
+                raise
             except Exception:
-                pass
-            logger.info("rich_mode live → %s", enabled)
-        except Exception:
-            logger.debug("on_config_change rich_mode failed", exc_info=True)
+                logger.debug("premium watch failed", exc_info=True)
 
 
     # ─── .ubproc — internal process / resource panel ─────────────────────────

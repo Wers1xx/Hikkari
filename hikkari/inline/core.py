@@ -52,6 +52,8 @@ from hikkaritl.tl.types import (
     UpdateBotChatBoost,
     UpdateBotChatInviteRequester,
     UpdateBotInlineSend,
+    UpdateBotCallbackQuery,
+    UpdateInlineBotCallbackQuery,
     UpdateBotMessageReaction,
     UpdateBotMessageReactions,
     UpdateBotPrecheckoutQuery,
@@ -237,9 +239,24 @@ class InlineManager(
         if handler_id:
             self._bot_handler_refs[handler_id] = (handler, event_builder)
 
+    async def _raw_callback_probe(self, update):
+        """Diagnostics: log raw button-press updates so lost callbacks are visible."""
+        try:
+            name = type(update).__name__
+            if "allback" in name or "ButtonPress" in name or "Button" in name:
+                logger.warning(
+                    "raw callback update %s data=%r", name, getattr(update, "data", None)
+                )
+        except Exception:
+            pass
+
     def _register_builtin_handlers(self):
         self._register_bot_handler(self._inline_handler, events.InlineQuery())
         self._register_bot_handler(self._callback_query_handler, events.CallbackQuery())
+        self._register_bot_handler(
+            self._raw_callback_probe,
+            events.Raw(),
+        )
         self._register_bot_handler(
             self._chosen_inline_handler, events.Raw(types=UpdateBotInlineSend)
         )
@@ -306,6 +323,8 @@ class InlineManager(
         # Keep BotFather inline mode on (some accounts lose it silently)
         with contextlib.suppress(Exception):
             asyncio.ensure_future(self.ensure_bot_inline_enabled())
+        with contextlib.suppress(Exception):
+            asyncio.ensure_future(self.ensure_bot_avatar())
 
         try:
             import asyncio

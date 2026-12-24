@@ -1360,32 +1360,32 @@ class Hikkari:
             lambda t: t.exception() if not t.cancelled() and t.exception() else None
         )
 
-        # Heroku-style: always send started badge into Logs topic
-        if not os.environ.get("HIKKARI_FAST_START"):
-            async def _delayed_badge(_client=client):
-                # Wait until logchat/topic exist (test.client_ready + channel)
-                for attempt in range(20):
-                    log_id = None
+        async def _delayed_badge(_client=client):
+            for attempt in range(60):
+                log_id = None
+                with contextlib.suppress(Exception):
+                    h = logging.getLogger().handlers[0]
+                    log_id = h.get_logid_by_client(_client.tg_id)
+                if not log_id:
                     with contextlib.suppress(Exception):
-                        h = logging.getLogger().handlers[0]
-                        log_id = h.get_logid_by_client(_client.tg_id)
-                    if not log_id:
-                        with contextlib.suppress(Exception):
-                            ch = _client.hikkari_db.get(
-                                "hikkari.forums", "channel_id", None
-                            )
-                            if ch:
-                                ch = int(ch)
-                                log_id = int(f"-100{ch}") if ch > 0 else ch
-                    if log_id:
-                        break
-                    await asyncio.sleep(0.5)
-                try:
-                    await self._badge(_client)
-                except Exception:
-                    logging.exception("started badge failed")
+                        ch = _client.hikkari_db.get(
+                            "hikkari.forums", "channel_id", None
+                        )
+                        if ch:
+                            ch = int(ch)
+                            log_id = int(f"-100{ch}") if ch > 0 else ch
+                inline_ok = bool(
+                    getattr(getattr(_client, "hikkari_inline", None), "init_complete", False)
+                )
+                if log_id and inline_ok:
+                    break
+                await asyncio.sleep(0.5)
+            try:
+                await self._badge(_client)
+            except Exception:
+                logging.exception("started badge failed")
 
-            asyncio.ensure_future(_delayed_badge())
+        asyncio.ensure_future(_delayed_badge())
 
         # Stay alive across MTProto drops with backoff (no tight reconnect spin).
         _backoff = 5

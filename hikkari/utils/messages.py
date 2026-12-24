@@ -1,4 +1,4 @@
-from .emoji_prem import prem_btn_text
+from .emoji_prem import strip_btn_tags
 
 def _sanitize_markup_emojis(markup):
     """Button text must be plain unicode — premium HTML is for message body only."""
@@ -8,7 +8,7 @@ def _sanitize_markup_emojis(markup):
         if isinstance(markup, dict):
             out = dict(markup)
             if isinstance(out.get("text"), str):
-                out["text"] = prem_btn_text(out["text"])
+                out["text"] = strip_btn_tags(out["text"])
             for k, v in list(out.items()):
                 if isinstance(v, (dict, list)):
                     out[k] = _sanitize_markup_emojis(v)
@@ -621,6 +621,25 @@ async def answer(
 
     if isinstance(message, list) and message:
         message = message[0]
+
+    if reply_markup is None and kwargs.get("buttons") is not None:
+        reply_markup = kwargs.pop("buttons")
+    else:
+        kwargs.pop("buttons", None)
+    if reply_markup is not None and not isinstance(reply_markup, (list, dict)):
+        try:
+            reply_markup = message.client.loader.inline._normalize_markup(reply_markup)
+        except Exception:
+            logger.debug("reply_markup normalize failed", exc_info=True)
+    elif isinstance(reply_markup, list) and reply_markup and any(
+        not isinstance(b, dict)
+        for row in reply_markup
+        for b in (row if isinstance(row, (list, tuple)) else [row])
+    ):
+        try:
+            reply_markup = message.client.loader.inline._normalize_markup(reply_markup)
+        except Exception:
+            logger.debug("reply_markup normalize failed", exc_info=True)
 
     # Non-Premium: never leave custom-emoji tags in classic HTML (they show empty/broken)
     try:

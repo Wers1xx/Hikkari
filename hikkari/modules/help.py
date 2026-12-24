@@ -109,16 +109,7 @@ class Help(loader.Module):
         )
 
     def _sync_rich_flag(self):
-        try:
-            on = bool(self.config.get("rich_mode"))
-            self._db.set("hikkari.rich", "enabled", on)
-            self._db.set("Help", "rich_mode", on)
-            conf = self._db.get(self.__class__.__name__, "config", {}) or {}
-            if isinstance(conf, dict):
-                conf["rich_mode"] = on
-                self._db.set(self.__class__.__name__, "config", conf)
-        except Exception:
-            pass
+        """rich_mode is read live from this module config; nothing to sync."""
 
     async def client_ready(self):
         # Overwrite stale Help config from old installs (▪️ / 🪐)
@@ -438,7 +429,7 @@ class Help(loader.Module):
 
         # Rich single-module help (same card as loader)
         try:
-            from ..utils.rich import can_use_rich
+            from ..utils.rich import can_use_rich_any as can_use_rich
             from ..utils.rich_api import (
                 html_table,
                 pick_banner_url,
@@ -449,7 +440,7 @@ class Help(loader.Module):
             )
             import html as html_mod
 
-            if can_use_rich(self._client, self._db):
+            if can_use_rich(self._client, self._db, self.config):
                 undoc = self._plain_doc(self.strings.get("undoc"), "—")
                 rows = []
                 for name, fun in list(commands.items())[:50]:
@@ -801,7 +792,6 @@ class Help(loader.Module):
         # === Heroku 2.2 native Rich help (details sections) ===
 
         # Rich path is handled below via _send_help_pages / _send_help_rich
-        # (early rich_mode block removed — wrong layout)
 
         async def _send_help_rich(text_header: str, sections: list[tuple[str, str]]) -> bool:
             """

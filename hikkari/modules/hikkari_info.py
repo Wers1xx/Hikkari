@@ -211,7 +211,7 @@ class HikkariInfoMod(loader.Module):
         # Real <table> Rich Messages only via Bot API sendRichMessage in infocmd.
         try:
             from ..utils.rich import is_rich_enabled
-            if is_rich_enabled(getattr(self, "_db", None)):
+            if is_rich_enabled(getattr(self, "_db", None), self.config):
                 star = '<tg-emoji emoji-id="5283176512747507510">✨</tg-emoji>'
                 ver = data.get("version", "—")
                 bld = data.get("build", "—")
@@ -367,8 +367,10 @@ class HikkariInfoMod(loader.Module):
         data["banner_url"] = burl or ""
 
         # Live flag: Settings / global rich_mode + Premium (no restart)
-        from ..utils.rich import can_use_rich
-        use_rich = can_use_rich(self._client, getattr(self, "_db", None))
+        from ..utils.rich import can_use_rich_any
+        use_rich = can_use_rich_any(
+            self._client, getattr(self, "_db", None), self.config
+        )
 
         if use_rich:
             tmpl = None
@@ -478,5 +480,6 @@ class HikkariInfoMod(loader.Module):
                 await utils.answer(message, text)
 
 
-    async def ubinfo(self, message: Message):
+    async def ubinfocmd(self, message: Message):
+        """Send info aka 'What is Hikkari?'"""
         await utils.answer(message, self.strings["desc"])

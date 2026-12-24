@@ -1,5 +1,22 @@
 # Hikkari Changelog
 
+## ✨ Hikkari 2.2.0
+
+ - rich buttons and premium emoji in forms, config, help, info and ping
+ - rich_mode is set per module and applies instantly, no restart
+ - premium status is re-checked every minute
+ - inline buttons from Hikka/Heroku modules work (Telethon-style buttons accepted)
+ - fix callbacks of tg-button in external modules (OpenDota pagination)
+ - forms no longer get edited twice after opening
+ - update notice has Update / Diff / Ignore, Diff is sent as one message with the file
+ - developer is shown in loader install cards
+ - media replied to .fcfg <module> banner_url is uploaded and saved as a link
+ - upload_provider option in HikkariConfig with automatic fallback
+ - fix inline form crash when banner media is unreachable
+ - log output hides access tokens
+ - backups from Hikka, Heroku, Legacy and GeekTG restore correctly
+ - hikkaritl 2.2.x, Telegram layer 237
+
 ## ✨ Hikkari 1.0.36
 
  - changelog shows recent git commits (updates & fixes), not only CHANGELOG.md

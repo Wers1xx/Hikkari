@@ -392,6 +392,22 @@ class TelethonBot:
             return getattr(rich_message, "markdown", None) or ""
         return ""
 
+    def _rich_fallback_entities(self, html=None, rich_message=None):
+        """Entities (incl. custom emoji) of the fallback text, so the server keeps
+        premium emoji on edits made by the bot."""
+        try:
+            from hikkaritl.extensions import html as html_parser
+
+            src = html
+            if src is None and rich_message is not None:
+                src = getattr(rich_message, "html", None)
+            if not src:
+                return None
+            _, ents = html_parser.parse(src)
+            return ents or None
+        except Exception:
+            return None
+
     async def send_rich_message(
         self,
         chat_id,
@@ -412,6 +428,7 @@ class TelethonBot:
         request = SendMessageRequest(
             peer=entity,
             message=self._rich_fallback_text(html, markdown, rich_message),
+            entities=self._rich_fallback_entities(html, rich_message),
             no_webpage=True,
             silent=disable_notification,
             reply_to=(
@@ -457,6 +474,7 @@ class TelethonBot:
             request = EditInlineBotMessageRequest(
                 id=self._coerce_inline_message_id(inline_message_id),
                 message=fallback_text,
+                entities=self._rich_fallback_entities(html, rich_message),
                 no_webpage=True,
                 rich_message=rich_input,
                 reply_markup=markup,
@@ -475,6 +493,7 @@ class TelethonBot:
             peer=entity,
             id=message_id,
             message=fallback_text,
+            entities=self._rich_fallback_entities(html, rich_message),
             no_webpage=True,
             rich_message=rich_input,
             reply_markup=markup,
@@ -494,6 +513,8 @@ class TelethonBot:
         """Send bot PM message. On ReplyMarkupInvalidError — retry without buttons."""
         import logging as _logging
         _log = _logging.getLogger(__name__)
+        if reply_markup is None and kwargs.get("buttons") is not None:
+            reply_markup = kwargs.get("buttons")
         buttons = self._build_reply_markup(reply_markup) if reply_markup is not None else None
         message_thread_id = await self._coerce_reply_target(message_thread_id)
         if "reply_to" in kwargs:

@@ -443,6 +443,17 @@ class Module:
         if not getattr(channel, "left", True):
             return True
 
+        for _ in range(240):
+            _inl = getattr(self, "inline", None)
+            if (
+                _inl is not None
+                and getattr(_inl, "init_complete", False)
+                and getattr(_inl, "bot_username", None)
+                and getattr(_inl, "bot", None) is not None
+            ):
+                break
+            await asyncio.sleep(0.5)
+
         event = asyncio.Event()
         await self.client(
             UpdateNotifySettingsRequest(

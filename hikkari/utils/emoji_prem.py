@@ -160,6 +160,17 @@ def prem_btn_text(text: str) -> str:
     return _PATTERN.sub(repl, t)
 
 
+def strip_btn_tags(text: str) -> str:
+    if not text or not isinstance(text, str):
+        return text
+    return re.sub(
+        r"<emoji\b[^>]*>(.*?)</emoji>|<tg-emoji\b[^>]*>(.*?)</tg-emoji>",
+        lambda m: m.group(1) if m.group(1) is not None else (m.group(2) or ""),
+        text,
+        flags=re.I | re.S,
+    )
+
+
 def button_icon_id(char: str) -> Optional[int]:
     """document_id for Bot API icon_custom_emoji_id if supported by the client stack."""
     if char in PREMIUM_MAP:

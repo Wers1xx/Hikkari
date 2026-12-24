@@ -410,6 +410,18 @@ class Events(InlineUnit):
             else call.data
         )
         user_id = call.sender_id
+        with contextlib.suppress(Exception):
+            if getattr(call, "inline_message_id", None) is None:
+                _q = getattr(call, "query", None)
+                _qm = getattr(_q, "msg_id", None) if _q is not None else None
+                if _qm is not None:
+                    call.inline_message_id = _qm
+        logger.warning(
+            "callback_query: data=%r user=%s inline=%s",
+            call_data,
+            user_id,
+            bool(getattr(call, "inline_message_id", None)),
+        )
 
         # --- Official Rich Message navigation (Bot API 10.3 <tg-button>) ---
         # callback_data format: hk|<unit_id>|p|<page>
@@ -814,8 +826,41 @@ class Events(InlineUnit):
                     await call.answer("Error", show_alert=True)
                 return
 
+        with contextlib.suppress(Exception):
+            _cmid = getattr(call, "inline_message_id", None) or getattr(
+                call, "inlineMessageId", None
+            )
+            if _cmid is not None:
+                _known = any(
+                    u.get("inline_message_id") == _cmid for u in self._units.values()
+                )
+                if not _known:
+                    _cand = [
+                        u
+                        for u in self._units.values()
+                        if u.get("type") in ("form", "rich")
+                        and u.get("inline_message_id") is None
+                    ]
+                    if _cand:
+                        _cand[-1]["inline_message_id"] = _cmid
+
         for func in self._allmodules.callback_handlers.values():
-            if await self.check_inline_security(func=func, user=user_id):
+            try:
+                _sec_ok = await self.check_inline_security(func=func, user=user_id)
+            except Exception:
+                logger.exception("callback security check failed")
+                _sec_ok = False
+            if not _sec_ok:
+                with contextlib.suppress(Exception):
+                    _sec_ok = bool(self._inline_user_allowed(user_id))
+            if not _sec_ok:
+                logger.warning(
+                    "callback_handler %s skipped by security for user %s (data=%r)",
+                    getattr(func, "__qualname__", func),
+                    user_id,
+                    call_data,
+                )
+            if _sec_ok:
                 try:
                     await func(
                         (InlineCall if (getattr(call, "via_inline", False) or getattr(call, "inline_message_id", None)) else BotInlineCall)(

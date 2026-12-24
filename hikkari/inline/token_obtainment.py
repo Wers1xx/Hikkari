@@ -218,7 +218,73 @@ class TokenObtainment(InlineUnit):
             pass
         return None
 
-    
+
+    async def _apply_bot_avatar(self, conv, username: str) -> bool:
+        """BotFather: /setuserpic -> @username -> photo (same flow as Heroku)."""
+        path = await self._resolve_bot_avatar_path()
+        if not path:
+            logger.warning("Bot avatar file not found, skipping /setuserpic")
+            return False
+
+        username = f"@{str(username).lstrip('@')}"
+        for step in ("/setuserpic", username):
+            await fw_protect()
+            await asyncio.sleep(0.5)
+            m = await conv.send_message(step)
+            r = await conv.get_response()
+            logger.debug(">> %s", m.raw_text)
+            logger.debug("<< %s", r.raw_text)
+            low = (r.raw_text or "").lower()
+            if step == "/setuserpic" and any(
+                x in low for x in ("don't have any bots", "нет ботов", "no bots")
+            ):
+                with contextlib.suppress(Exception):
+                    await m.delete()
+                    await r.delete()
+                return False
+            with contextlib.suppress(Exception):
+                await m.delete()
+                await r.delete()
+
+        await fw_protect()
+        m = await conv.send_file(path, force_document=False)
+        r = await conv.get_response()
+        logger.debug(">> <Photo>")
+        logger.debug("<< %s", r.raw_text)
+        ok = any(
+            x in (r.raw_text or "").lower()
+            for x in ("success", "готово", "успеш", "updated", "обновл")
+        )
+        with contextlib.suppress(Exception):
+            await m.delete()
+            await r.delete()
+        if not ok:
+            with contextlib.suppress(Exception):
+                c = await conv.send_message("/cancel")
+                cr = await conv.get_response()
+                await c.delete()
+                await cr.delete()
+        self._db.set("hikkari.inline", f"avatar_set_{username.lstrip('@')}", bool(ok))
+        return ok
+
+    async def ensure_bot_avatar(self) -> bool:
+        """Retry the avatar once if bot creation could not set it."""
+        username = str(getattr(self, "bot_username", "") or "").lstrip("@")
+        if not username or not self._db.get("hikkari.inline", "avatar_pending", False):
+            return False
+        if self._db.get("hikkari.inline", f"avatar_set_{username}", False):
+            self._db.set("hikkari.inline", "avatar_pending", False)
+            return True
+        try:
+            async with self._client.conversation("@BotFather", exclusive=False) as conv:
+                ok = await self._apply_bot_avatar(conv, username)
+        except Exception:
+            logger.warning("ensure_bot_avatar failed", exc_info=True)
+            return False
+        if ok:
+            self._db.set("hikkari.inline", "avatar_pending", False)
+        return ok
+
     async def ensure_bot_inline_enabled(self, force: bool = False) -> bool:
         """If BotFather inline mode is off, turn it on for our bot username.
 
@@ -418,9 +484,11 @@ class TokenObtainment(InlineUnit):
 
             # Avatar: BotFather /setuserpic → username → photo (must be image, not document)
             try:
-                await self._apply_bot_avatar(conv, username)
+                if not await self._apply_bot_avatar(conv, username):
+                    self._db.set("hikkari.inline", "avatar_pending", True)
             except Exception:
                 logger.exception("Failed to set bot avatar")
+                self._db.set("hikkari.inline", "avatar_pending", True)
                 with contextlib.suppress(Exception):
                     await asyncio.sleep(0.5)
                     m = await conv.send_message("/cancel")
@@ -428,18 +496,8 @@ class TokenObtainment(InlineUnit):
                     await m.delete()
                     await r.delete()
 
-            try:
-                await self._client.send_message(
-                    "me",
-                    (
-                        f"✨ <b>Инлайн-бот создан:</b> {username}\n"
-                        "Токен сохранён. После рестарта инлайн будет активен."
-                    ),
-                    link_preview=False,
-                )
-            except Exception:
-                pass
-
+            self._db.set("hikkari.inline", f"inline_mode_ok_{username.lstrip('@')}", True)
+            logger.info("Inline bot %s created and configured", username)
             return True
 
     async def _prompt_inline_setup(self: "InlineManager") -> None:
@@ -486,8 +544,13 @@ class TokenObtainment(InlineUnit):
             logger.info("Inline bot skipped by user (nobot)")
             return False
 
-        # First run: do NOT auto-create — ask in Saved Messages
-        if not self._db.get("hikkari.inline", "allow_auto_create", False):
+        allow_create = bool(self._db.get("hikkari.inline", "allow_auto_create", False))
+
+        async def _no_bot_found():
+            if not create_new_if_needed:
+                return False
+            if allow_create:
+                return await self._create_bot()
             logger.info("No bot token — prompting user for yesbot/nobot/ch_bot_token")
             await self._prompt_inline_setup()
             return False
@@ -524,7 +587,7 @@ class TokenObtainment(InlineUnit):
             if not hasattr(r, "reply_markup") or not hasattr(r.reply_markup, "rows"):
                 await conv.cancel_all()
 
-                return await self._create_bot() if create_new_if_needed else False
+                return await _no_bot_found()
 
             from .. import main
 
@@ -587,56 +650,43 @@ class TokenObtainment(InlineUnit):
                     await m.delete()
                     await r.delete()
 
-                    for msg in [
-                        "/setinline",
-                        button.text,
-                        "user@hikkari:~$",
-                        "/setinlinefeedback",
-                        button.text,
-                        "Enabled",
-                        "/setuserpic",
-                        button.text,
-                    ]:
-                        await fw_protect()
-                        m = await conv.send_message(msg)
-                        r = await conv.get_response()
+                    _un = button.text.strip("@")
+                    _flag = f"inline_mode_ok_{_un}"
+                    if not self._db.get("hikkari.inline", _flag, False):
+                        for msg in [
+                            "/setinline",
+                            button.text,
+                            "user@hikkari:~$",
+                            "/setinlinefeedback",
+                            button.text,
+                            "Enabled",
+                        ]:
+                            await fw_protect()
+                            m = await conv.send_message(msg)
+                            r = await conv.get_response()
 
-                        logger.debug(">> %s", m.raw_text)
-                        logger.debug("<< %s", r.raw_text)
+                            logger.debug(">> %s", m.raw_text)
+                            logger.debug("<< %s", r.raw_text)
 
-                        await fw_protect()
+                            await fw_protect()
 
-                        await m.delete()
-                        await r.delete()
+                            await m.delete()
+                            await r.delete()
 
-                    try:
-                        await fw_protect()
-                        from .. import main
+                        self._db.set("hikkari.inline", _flag, True)
 
-                        m = await conv.send_file(
-                            main.BASE_PATH / "assets" / "hikkari-ava.png"
-                        )
-                        r = await conv.get_response()
-
-                        logger.debug(">> <Photo>")
-                        logger.debug("<< %s", r.raw_text)
-                    except Exception:
-                        await fw_protect()
-                        m = await conv.send_message("/cancel")
-                        r = await conv.get_response()
-
-                        logger.debug(">> %s", m.raw_text)
-                        logger.debug("<< %s", r.raw_text)
-
-                    await fw_protect()
-
-                    await m.delete()
-                    await r.delete()
+                        if not self._db.get("hikkari.inline", "custom_bot", False):
+                            try:
+                                if not await self._apply_bot_avatar(conv, _un):
+                                    self._db.set("hikkari.inline", "avatar_pending", True)
+                            except Exception:
+                                logger.exception("Failed to set bot avatar")
+                                self._db.set("hikkari.inline", "avatar_pending", True)
 
                     # TODO: add bot commands setup
                     return True
 
-        return await self._create_bot() if create_new_if_needed else False
+        return await _no_bot_found()
 
     async def _reassert_token(self: "InlineManager"):
         """Retry inline manager with existing token. Never revoke at BotFather."""

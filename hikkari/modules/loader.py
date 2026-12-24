@@ -47,7 +47,7 @@ from hikkaritl.tl.functions.channels import JoinChannelRequest
 from hikkaritl.tl.types import Channel, InputMediaWebPage
 
 from .. import loader, main, utils
-from .._local_storage import RemoteStorage
+from .._local_storage import RemoteStorage, http_session
 from ..inline.types import InlineCall
 from ..types import CoreOverwriteError, CoreUnloadError
 
@@ -85,6 +85,12 @@ class LoaderMod(loader.Module):
         self._storage: RemoteStorage = None
 
         self.config = loader.ModuleConfig(
+            loader.ConfigValue(
+                "rich_mode",
+                True,
+                lambda: "Rich mode for module lists, search and install cards",
+                validator=loader.validators.Boolean(),
+            ),
             loader.ConfigValue(
                 "MODULES_REPO",
                 "https://raw.githubusercontent.com/Wersixx/Wers1xx/main",
@@ -461,7 +467,7 @@ class LoaderMod(loader.Module):
     ) -> bool:
         """Same card shape as Help: banner + title + desc + Commands(details) + dev + Close."""
         try:
-            from ..utils.rich import can_use_rich
+            from ..utils.rich import can_use_rich_any as can_use_rich
             from ..utils.rich_api import (
                 html_table,
                 markup_to_tg_rows,
@@ -472,7 +478,7 @@ class LoaderMod(loader.Module):
             )
             import html as html_mod
 
-            if not can_use_rich(self._client, self._db):
+            if not can_use_rich(self._client, self._db, self.config):
                 return False
 
             name = self._plain_cmd_doc(modname, str(modname))[:64]
@@ -678,9 +684,9 @@ class LoaderMod(loader.Module):
     ) -> bool:
         """Batch install summary as Rich with details per module."""
         try:
-            from ..utils.rich import can_use_rich
+            from ..utils.rich import can_use_rich_any as can_use_rich
             from ..utils.rich_api import html_table
-            if not can_use_rich(self._client, self._db):
+            if not can_use_rich(self._client, self._db, self.config):
                 return False
             if not getattr(self.inline, "init_complete", False):
                 return False
@@ -703,6 +709,9 @@ class LoaderMod(loader.Module):
                     body = html_table(rows, header=("Command", "Description"))
                 doc = utils.escape_html((r.get("doc") or "")[:200])
                 inner = f"<p><i>{doc}</i></p>\n{body}" if doc else body
+                _dev = self._plain_cmd_doc(r.get("developer") or "", "")
+                if _dev:
+                    inner += f"\n<p>Developer: {self._linkify_developer(_dev[:120])}</p>"
                 parts.append(
                     f"<details><summary><b>{name}</b> ({len(rows)} cmds)</summary>\n"
                     f"{inner}\n</details>"
@@ -747,6 +756,7 @@ class LoaderMod(loader.Module):
                         f"<emoji document_id=5386367538735104399>⌛</emoji> Installing <b>{len(args)}</b> modules…",
                         skip_rich=True,
                     )
+                    await self._prefetch_modules(args)
                     for arg in args:
                         self._last_loaded = None
                         # quiet path via temporary flag
@@ -768,6 +778,7 @@ class LoaderMod(loader.Module):
                                     "ok": True,
                                     "rows": info.get("rows") or [],
                                     "doc": info.get("doc") or "",
+                                    "developer": info.get("developer") or "",
                                 }
                             )
                     if not await self._rich_batch_loaded(message, batch):
@@ -843,8 +854,8 @@ class LoaderMod(loader.Module):
 
         use_rich = False
         with contextlib.suppress(Exception):
-            from ..utils.rich import can_use_rich
-            use_rich = bool(can_use_rich(self._client, self._db))
+            from ..utils.rich import can_use_rich_any as can_use_rich
+            use_rich = bool(can_use_rich(self._client, self._db, self.config))
 
         if edit and hasattr(message_or_call, "edit"):
             try:
@@ -929,8 +940,8 @@ class LoaderMod(loader.Module):
         )
         use_rich = False
         with contextlib.suppress(Exception):
-            from ..utils.rich import can_use_rich
-            use_rich = bool(can_use_rich(self._client, self._db))
+            from ..utils.rich import can_use_rich_any as can_use_rich
+            use_rich = bool(can_use_rich(self._client, self._db, self.config))
         if use_rich:
             try:
                 from ..utils.rich_api import markup_to_tg_rows, to_rich_compatible
@@ -1023,9 +1034,9 @@ class LoaderMod(loader.Module):
         last_code = None
         for url in urls:
             res = await utils.run_sync(
-                requests.get,
+                http_session().get,
                 url,
-                timeout=30,
+                timeout=(6, 15),
                 auth=(
                     tuple(self.config["basic_auth"].split(":", 1))
                     if self.config["basic_auth"]
@@ -1070,17 +1081,28 @@ class LoaderMod(loader.Module):
         self,
         only_primary: bool = False,
     ) -> dict:
-        return {
-            repo: {
-                f"Mod/{repo_id}/{i}": f'{repo.strip("/")}/{link}.py'
-                for i, link in enumerate(set(await self._get_repo(repo)))
-            }
+        repos = [
+            (repo_id, repo)
             for repo_id, repo in enumerate(
                 [self.config["MODULES_REPO"]]
                 + ([] if only_primary else self.config["ADDITIONAL_REPOS"])
             )
             if repo.startswith("http")
-        }
+        ]
+        results = await asyncio.gather(
+            *(self._get_repo(repo) for _, repo in repos),
+            return_exceptions=True,
+        )
+        out = {}
+        for (repo_id, repo), links in zip(repos, results):
+            if isinstance(links, BaseException):
+                logger.warning("Repo %s unavailable: %s", repo, links)
+                links = []
+            out[repo] = {
+                f"Mod/{repo_id}/{i}": f'{repo.strip("/")}/{link}.py'
+                for i, link in enumerate(set(links))
+            }
+        return out
 
     async def get_links_list(self) -> list[str]:
         links = await self.get_repo_list()
@@ -1095,6 +1117,53 @@ class LoaderMod(loader.Module):
             ),
             False,
         )
+
+    async def _fetch_module_source(self, url: str):
+        """Source from the prefetch cache (batch installs) or from the storage."""
+        cache = getattr(self, "_prefetched", None)
+        if cache and url in cache:
+            fut = cache.pop(url)
+            with contextlib.suppress(Exception):
+                res = await fut
+                if res:
+                    return res
+        return await self._storage.fetch(url, auth=self.config["basic_auth"])
+
+    async def _prefetch_modules(self, names: list[str]) -> None:
+        """Download sources of several modules concurrently (batch `.dlm a b c`)."""
+        if not hasattr(self, "_prefetched"):
+            self._prefetched = {}
+        sem = asyncio.Semaphore(6)
+
+        async def _one(name: str):
+            name = str(name).strip()
+            try:
+                if urlparse(name).netloc:
+                    url = name
+                    if re.match(
+                        r"^(https:\/\/github\.com\/.*?\/.*?\/blob\/.*\.py)|"
+                        r"(https:\/\/gitlab\.com\/.*?\/.*?\/-\/blob\/.*\.py)$",
+                        url,
+                    ):
+                        url = url.replace("/blob/", "/raw/")
+                else:
+                    url = await self._find_link(name)
+                if not url or url in self._prefetched:
+                    return
+
+                async def _get():
+                    async with sem:
+                        return await self._storage.fetch(
+                            url, auth=self.config["basic_auth"]
+                        )
+
+                fut = asyncio.ensure_future(_get())
+                fut.add_done_callback(lambda f: f.cancelled() or f.exception())
+                self._prefetched[url] = fut
+            except Exception:
+                logger.debug("Prefetch of %s failed", name, exc_info=True)
+
+        await asyncio.gather(*(_one(n) for n in names))
 
     async def download_and_install(
         self,
@@ -1126,15 +1195,20 @@ class LoaderMod(loader.Module):
 
                     return MODULE_LOADING_FAILED
 
-            if message and not getattr(self, "_quiet_install", False):
-                message = await utils.answer(
-                    message,
-                    self.strings["installing"].format(module_name),
-                    skip_rich=True,
-                )
+            fetch_task = asyncio.ensure_future(self._fetch_module_source(url))
+            try:
+                if message and not getattr(self, "_quiet_install", False):
+                    message = await utils.answer(
+                        message,
+                        self.strings["installing"].format(module_name),
+                        skip_rich=True,
+                    )
+            except BaseException:
+                fetch_task.cancel()
+                raise
 
             try:
-                r = await self._storage.fetch(url, auth=self.config["basic_auth"])
+                r = await fetch_task
             except requests.exceptions.HTTPError as e:
                 logger.warning(
                     "Failed to download module %s from %s: %s",
@@ -1290,6 +1364,7 @@ class LoaderMod(loader.Module):
                         "ok": bool(ok),
                         "rows": info.get("rows") or [],
                         "doc": info.get("doc") or "",
+                        "developer": info.get("developer") or "",
                     }
                 )
             except Exception:
@@ -1702,7 +1777,7 @@ class LoaderMod(loader.Module):
         # EDIT the same form in place — no Избранное, no stuck "installing"
         rich_ok = False
         try:
-            from ..utils.rich import can_use_rich
+            from ..utils.rich import can_use_rich_any as can_use_rich
             from ..utils.rich_api import (
                 html_table,
                 markup_to_tg_rows,
@@ -1712,7 +1787,7 @@ class LoaderMod(loader.Module):
             )
             import html as html_mod
 
-            if can_use_rich(self._client, self._db):
+            if can_use_rich(self._client, self._db, self.config):
                 name_p = self._plain_cmd_doc(modname, str(modname))[:64]
                 desc = self._plain_cmd_doc(mod_doc, "")[:400]
                 clean_rows = []
@@ -1737,6 +1812,11 @@ class LoaderMod(loader.Module):
                     parts.append(
                         f"<details><summary><b>Commands</b> ({len(clean_rows)})</summary>\n"
                         f"{table}\n</details>"
+                    )
+                dev_s = self._plain_cmd_doc(info.get("developer") if isinstance(info, dict) else "", "")
+                if dev_s:
+                    parts.append(
+                        f"<p><tg-emoji emoji-id=\"5400300524312483961\">❤️</tg-emoji> Developer: {self._linkify_developer(dev_s[:120])}</p>"
                     )
                 html = "\n".join(parts)
                 with contextlib.suppress(Exception):
@@ -1769,6 +1849,9 @@ class LoaderMod(loader.Module):
         for row in rows[:12]:
             if isinstance(row, (list, tuple)) and row:
                 lines.append(f"• <code>{utils.escape_html(str(row[0]))}</code>")
+        _dev = self._plain_cmd_doc(info.get("developer") if isinstance(info, dict) else "", "")
+        if _dev:
+            lines.append(f"<emoji document_id=5400300524312483961>❤️</emoji> Developer: {self._linkify_developer(_dev[:120])}")
         text = "\n".join(lines)
         with contextlib.suppress(Exception):
             await call.edit(
@@ -1988,8 +2071,30 @@ class LoaderMod(loader.Module):
             except TypeError:
                 pass
 
+            try:
+                for _pkg in await asyncio.get_event_loop().run_in_executor(
+                    None, loader.scan_missing_imports, doc
+                ):
+                    if _pkg not in requirements:
+                        requirements.append(_pkg)
+            except Exception:
+                logger.debug("import scan failed", exc_info=True)
+
             if requirements:
+                if message is not None:
+                    with contextlib.suppress(Exception):
+                        await utils.answer(
+                            message,
+                            self.strings["requirements_installing"].format(
+                                "\n".join(
+                                    f"{self.config['command_emoji']} {req}"
+                                    for req in requirements
+                                )
+                            ),
+                        )
                 result = await self.install_requirements(requirements)
+                if result and any(r.lower().startswith("aiogram") for r in requirements):
+                    loader.purge_aiogram_shim()
                 if not result:
                     logger.error(
                         "Module %s requirements from #scope:requires failed to install: %s",
@@ -2387,19 +2492,15 @@ class LoaderMod(loader.Module):
         except (KeyError, AttributeError):
             modname = getattr(instance, "name", instance.__class__.__name__)
 
+        async def _lookup_developer():
+            if developer in self._client.hikkari_entity_cache and getattr(
+                await self._client.get_entity(developer), "left", True
+            ):
+                return await self._client.force_get_entity(developer)
+            return await self._client.get_entity(developer)
+
         try:
-            developer_entity = await (
-                self._client.force_get_entity
-                if (
-                    developer in self._client.hikkari_entity_cache
-                    and getattr(
-                        await self._client.get_entity(developer),
-                        "left",
-                        True,
-                    )
-                )
-                else self._client.get_entity
-            )(developer)
+            developer_entity = await asyncio.wait_for(_lookup_developer(), timeout=3)
         except Exception:
             developer_entity = None
 
@@ -2417,6 +2518,7 @@ class LoaderMod(loader.Module):
                 "rows": rows,
                 "doc": plain_doc,
                 "ok": True,
+                "developer": str(developer_raw or ""),
             }
         except Exception:
             with contextlib.suppress(Exception):
@@ -2425,6 +2527,7 @@ class LoaderMod(loader.Module):
                     "rows": [],
                     "doc": "",
                     "ok": True,
+                    "developer": str(developer_raw or ""),
                 }
 
         if message is None:
@@ -2553,9 +2656,10 @@ class LoaderMod(loader.Module):
                     "rows": rows,
                     "doc": (inspect.getdoc(instance) or "")[:300] if instance.__doc__ else "",
                     "ok": True,
+                    "developer": str(developer_raw or ""),
                 }
             except Exception:
-                self._last_loaded = {"name": str(modname), "rows": [], "doc": "", "ok": True}
+                self._last_loaded = {"name": str(modname), "rows": [], "doc": "", "ok": True, "developer": str(developer_raw or "")}
             if quiet:
                 return True
             meta_b = None
@@ -2627,9 +2731,10 @@ class LoaderMod(loader.Module):
                 "rows": rows,
                 "doc": plain_doc,
                 "ok": True,
+                "developer": str(developer_raw or ""),
             }
         except Exception:
-            self._last_loaded = {"name": str(modname), "rows": [], "doc": "", "ok": True}
+            self._last_loaded = {"name": str(modname), "rows": [], "doc": "", "ok": True, "developer": str(developer_raw or "")}
 
         quiet = bool(quiet) or bool(getattr(self, "_quiet_install", False))
         if quiet:
@@ -3151,6 +3256,202 @@ class LoaderMod(loader.Module):
 
         self.fully_loaded = True
         return len(loaded)
+
+    _FM_TEXT = {
+        "ru": {
+            "title": "⚠️ <b>Модули, которые не загрузились при старте</b>",
+            "none": "✅ <b>Все модули загружены, ошибок нет.</b>",
+            "retry": "🔄 Загрузить ещё раз",
+            "retry_all": "🔄 Попробовать все",
+            "unload": "🗑 Выгрузить",
+            "close": "✖️ Закрыть",
+            "ok": "✅ Загружен: {}",
+            "fail": "❌ Снова не удалось: {}",
+            "removed": "🗑 Выгружен: {}",
+            "hint": "Нажми кнопку, чтобы попробовать загрузить модуль заново прямо в работающем юзерботе, или выгрузи его.",
+        },
+        "en": {
+            "title": "⚠️ <b>Modules that failed to load on start</b>",
+            "none": "✅ <b>All modules loaded, no errors.</b>",
+            "retry": "🔄 Retry",
+            "retry_all": "🔄 Retry all",
+            "unload": "🗑 Unload",
+            "close": "✖️ Close",
+            "ok": "✅ Loaded: {}",
+            "fail": "❌ Failed again: {}",
+            "removed": "🗑 Unloaded: {}",
+            "hint": "Press a button to try loading the module again in the running userbot, or unload it.",
+        },
+    }
+
+    def _fm_t(self, key: str) -> str:
+        lang = (
+            self._db.get("hikkari.translations", "lang", None)
+            or self._db.get("Settings", "lang", None)
+            or "en"
+        )
+        lang = str(lang).split()[0].split("_")[0].split("-")[0].lower()
+        pack = self._FM_TEXT.get(lang) or self._FM_TEXT["en"]
+        return pack.get(key) or self._FM_TEXT["en"][key]
+
+    def _fm_failed(self) -> dict:
+        d = getattr(self.allmodules, "_failed_modules", None)
+        if d is None:
+            d = {}
+            self.allmodules._failed_modules = d
+        return d
+
+    def _fm_render(self, note: str | None = None):
+        failed = self._fm_failed()
+        if not failed:
+            text = self._fm_t("none")
+            if note:
+                text = note + "\n\n" + text
+            return text, [[{"text": self._fm_t("close"), "action": "close"}]]
+
+        lines = [self._fm_t("title"), ""]
+        rows = []
+        for i, (fname, info) in enumerate(failed.items(), 1):
+            err = utils.escape_html(str(info.get("error", ""))[:180])
+            lines.append(f"<b>{i}. <code>{utils.escape_html(fname)}</code></b>\n<blockquote>{err}</blockquote>")
+            rows.append(
+                [
+                    {
+                        "text": f"{self._fm_t('retry')} · {i}",
+                        "callback": self._fm_retry_cb,
+                        "args": (fname,),
+                    },
+                    {
+                        "text": f"{self._fm_t('unload')} · {i}",
+                        "callback": self._fm_unload_cb,
+                        "args": (fname,),
+                    },
+                ]
+            )
+        if len(failed) > 1:
+            rows.append(
+                [{"text": self._fm_t("retry_all"), "callback": self._fm_retry_all_cb}]
+            )
+        rows.append([{"text": self._fm_t("close"), "action": "close"}])
+        lines += ["", f"<i>{self._fm_t('hint')}</i>"]
+        text = "\n".join(lines)
+        if note:
+            text = note + "\n\n" + text
+        return text[:3900], rows
+
+    async def _fm_retry_one(self, fname: str) -> tuple[bool, str]:
+        failed = self._fm_failed()
+        info = failed.get(fname)
+        if not info:
+            return False, "not in list"
+        path = info["path"]
+        try:
+            src = await asyncio.to_thread(Path(path).read_text, encoding="utf-8")
+        except Exception as e:
+            info["error"] = f"{type(e).__name__}: {e}"
+            return False, info["error"]
+
+        stem = os.path.basename(path).rsplit(".py", 1)[0]
+        module_name = f"{loader.__package__}.{loader.MODULES_NAME}.{stem}"
+        origin = info.get("origin") or "<file>"
+        label = "<core {}>" if origin == "<core>" else "<file {}>"
+
+        try:
+            reqs = []
+            with contextlib.suppress(TypeError, AttributeError):
+                reqs += [
+                    r
+                    for r in loader.VALID_PIP_PACKAGES.search(src)[1].split()
+                    if not r.startswith(("-", "_", "."))
+                ]
+            for pkg in await asyncio.to_thread(loader.scan_missing_imports, src):
+                if pkg not in reqs:
+                    reqs.append(pkg)
+            if reqs:
+                if await self.install_requirements(reqs):
+                    importlib.invalidate_caches()
+                    if any(r.lower().startswith("aiogram") for r in reqs):
+                        loader.purge_aiogram_shim()
+
+            with contextlib.suppress(Exception):
+                prev = sys.modules.pop(module_name, None)
+                if prev is not None:
+                    for m in list(self.allmodules.modules):
+                        if m.__class__.__module__ == module_name:
+                            await self.allmodules.unload_module(m.__class__.__name__)
+
+            spec = ModuleSpec(
+                module_name,
+                loader.StringLoader(src, label.format(module_name)),
+                origin=label.format(module_name),
+            )
+            inst = await self.allmodules.register_module(spec, module_name, origin)
+            self.allmodules.send_config_one(inst)
+            await self.allmodules.send_ready_one(
+                inst, no_self_unload=False, from_dlmod=False
+            )
+        except Exception as e:
+            logger.exception("Retry of failed module %s failed", fname)
+            info["error"] = f"{type(e).__name__}: {e}"
+            return False, info["error"]
+
+        failed.pop(fname, None)
+        with contextlib.suppress(Exception):
+            names = getattr(self.allmodules, "_failed_module_names", [])
+            names[:] = [n for n in names if not n.startswith(fname)]
+        with contextlib.suppress(Exception):
+            self.update_modules_in_db()
+        return True, inst.__class__.__name__
+
+    async def _fm_refresh(self, call, note: str | None = None):
+        text, rows = self._fm_render(note)
+        await call.edit(text, reply_markup=rows)
+
+    async def _fm_retry_cb(self, call, fname: str):
+        ok, res = await self._fm_retry_one(fname)
+        await self._fm_refresh(
+            call,
+            self._fm_t("ok" if ok else "fail").format(
+                f"<code>{utils.escape_html(res if ok else fname)}</code>"
+            ),
+        )
+
+    async def _fm_retry_all_cb(self, call):
+        done, bad = [], []
+        for fname in list(self._fm_failed()):
+            ok, res = await self._fm_retry_one(fname)
+            (done if ok else bad).append(res if ok else fname)
+        note = []
+        if done:
+            note.append(self._fm_t("ok").format(", ".join(f"<code>{utils.escape_html(d)}</code>" for d in done)))
+        if bad:
+            note.append(self._fm_t("fail").format(", ".join(f"<code>{utils.escape_html(b)}</code>" for b in bad)))
+        await self._fm_refresh(call, "\n".join(note) or None)
+
+    async def _fm_unload_cb(self, call, fname: str):
+        info = self._fm_failed().pop(fname, None)
+        if info:
+            stem = os.path.basename(info["path"]).rsplit(".py", 1)[0]
+            module_name = f"{loader.__package__}.{loader.MODULES_NAME}.{stem}"
+            with contextlib.suppress(Exception):
+                sys.modules.pop(module_name, None)
+            if os.path.abspath(info["path"]).startswith(
+                os.path.abspath(loader.LOADED_MODULES_DIR)
+            ):
+                with contextlib.suppress(Exception):
+                    os.remove(info["path"])
+            with contextlib.suppress(Exception):
+                names = getattr(self.allmodules, "_failed_module_names", [])
+                names[:] = [n for n in names if not n.startswith(fname)]
+        await self._fm_refresh(
+            call, self._fm_t("removed").format(f"<code>{utils.escape_html(fname)}</code>")
+        )
+
+    @loader.command()
+    async def failedmodscmd(self, message: Message):
+        """| list modules that failed to load, retry or unload them"""
+        text, rows = self._fm_render()
+        await self.inline.form(text, message, reply_markup=rows)
 
     @loader.command()
     async def mlcmd(self, message: Message):

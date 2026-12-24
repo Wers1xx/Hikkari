@@ -419,7 +419,7 @@ def create_app(module: Any) -> web.Application:
     @require_admin
     @require_admin
     async def api_upload(request: web.Request) -> web.Response:
-        """Upload media to x0.at and return public URL for config."""
+        """Upload media to a public host and return the URL for config."""
         st = request.app["state"]
         reader = await request.multipart()
         field = await reader.next()
@@ -436,31 +436,14 @@ def create_app(module: Any) -> web.Application:
         dest = uploads / safe
         dest.write_bytes(data)
 
-        x0_url = None
-        err = None
-        try:
-            import aiohttp
-            form = aiohttp.FormData()
-            form.add_field(
-                "file",
-                data,
-                filename=safe,
-                content_type=field.headers.get("Content-Type", "application/octet-stream"),
-            )
-            async with aiohttp.ClientSession() as session:
-                async with session.post("https://x0.at/", data=form, timeout=aiohttp.ClientTimeout(total=120)) as resp:
-                    text = (await resp.text()).strip()
-                    if resp.status < 400 and text.startswith("http"):
-                        x0_url = text.split()[0].strip()
-                    else:
-                        err = f"x0.at HTTP {resp.status}: {text[:200]}"
-        except Exception as e:
-            logger.exception("x0.at upload failed")
-            err = str(e)[:200]
+        from ..utils.uploader import upload_media
+
+        x0_url, _used, _errs = await upload_media(data, safe, "catbox")
+        err = "; ".join(_errs)[:200] or None
 
         # Do not send uploads to Saved Messages
         if not x0_url:
-            return _json({"ok": False, "error": err or "x0.at failed", "local": str(dest)}, 502)
+            return _json({"ok": False, "error": err or "upload failed", "local": str(dest)}, 502)
         return _json(
             {
                 "ok": True,

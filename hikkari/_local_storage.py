@@ -28,6 +28,34 @@ import requests
 
 from . import utils
 from .tl_cache import CustomTelegramClient
+
+_HTTP_TIMEOUT = (6, 25)  # connect, read
+_session: "requests.Session | None" = None
+
+
+def http_session() -> requests.Session:
+    """Shared pooled session: keep-alive + gzip + short retry on flaky hosts."""
+    global _session
+    if _session is None:
+        from requests.adapters import HTTPAdapter
+        from urllib3.util.retry import Retry
+
+        s = requests.Session()
+        retry = Retry(
+            total=2,
+            connect=2,
+            read=1,
+            backoff_factor=0.3,
+            status_forcelist=(429, 500, 502, 503, 504),
+            allowed_methods=frozenset({"GET", "HEAD"}),
+            raise_on_status=False,
+        )
+        adapter = HTTPAdapter(pool_connections=8, pool_maxsize=16, max_retries=retry)
+        s.mount("https://", adapter)
+        s.mount("http://", adapter)
+        s.headers.update({"Accept-Encoding": "gzip, deflate"})
+        _session = s
+    return _session
 from .version import __version__
 
 logger = logging.getLogger(__name__)
@@ -123,17 +151,21 @@ class RemoteStorage:
     async def preload(self, urls: list[str]):
         """Preloads modules from remote storage (skip already cached)."""
         logger.debug("Preloading modules from remote storage (%s urls).", len(urls))
-        for url in urls:
+        sem = asyncio.Semaphore(6)
+
+        async def _one(url: str):
             try:
                 _, repo, module_name = self._parse_url(url)
                 if self._local_storage.fetch(repo, module_name):
-                    continue
+                    return
             except Exception:
                 pass
-            logger.debug("Preloading module %s", url)
-            with contextlib.suppress(Exception):
-                await self.fetch(url)
-            await asyncio.sleep(0.05)
+            async with sem:
+                logger.debug("Preloading module %s", url)
+                with contextlib.suppress(Exception):
+                    await self.fetch(url)
+
+        await asyncio.gather(*(_one(u) for u in urls), return_exceptions=True)
 
 
     @staticmethod
@@ -170,9 +202,10 @@ class RemoteStorage:
         url, repo, module_name = self._parse_url(url)
         try:
             r = await utils.run_sync(
-                requests.get,
+                http_session().get,
                 url,
                 auth=(tuple(auth.split(":", 1)) if auth else None),
+                timeout=_HTTP_TIMEOUT,
             )
             r.raise_for_status()
         except Exception:

@@ -18,12 +18,15 @@
 
 import asyncio
 import contextlib
+import contextvars
 import functools
 import io
 import itertools
 import logging
 import os
 import re
+import time
+import traceback
 import typing
 from collections.abc import Callable
 from copy import deepcopy
@@ -51,6 +54,9 @@ TG_EMOJI_RE = re.compile(
     r"<tg-emoji\b[^>]*\bemoji-id\s*=\s*['\"]?\d+['\"]?[^>]*>(.*?)</tg-emoji>",
     flags=re.IGNORECASE | re.DOTALL,
 )
+
+
+_EDIT_HELD: contextvars.ContextVar = contextvars.ContextVar("hikkari_edit_held", default=frozenset())
 
 
 class Utils(InlineUnit):
@@ -111,7 +117,6 @@ class Utils(InlineUnit):
         for row in map_:
             for button in row:
                 if not isinstance(button, dict):
-                    # try convert objects with to_dict
                     try:
                         if hasattr(button, "to_dict"):
                             button = self._normalize_button_dict(button.to_dict())
@@ -178,7 +183,14 @@ class Utils(InlineUnit):
             for button in row:
                 try:
                     # Heroku-compatible: plain text + optional style + icon (document_id)
-                    btn_kwargs = {"text": str(button.get("text") or "•")}
+                    _raw_txt = str(button.get("text") or "•")
+                    try:
+                        from ..utils.emoji_prem import strip_btn_tags
+
+                        _raw_txt = strip_btn_tags(_raw_txt) or _raw_txt
+                    except Exception:
+                        _raw_txt = re.sub(r"<[^>]+>", "", _raw_txt)
+                    btn_kwargs = {"text": _raw_txt.strip() or "•"}
                     _st = self._get_button_style(button)
                     if _st:
                         btn_kwargs["style"] = _st
@@ -277,8 +289,6 @@ class Utils(InlineUnit):
 
             markup.append(line)
 
-        # Persist mutated buttons (with _callback_data) so Bot API keyboard path
-        # can see them. _normalize_markup may return new dict copies.
         if isinstance(markup_obj, str) and markup_obj in getattr(self, "_units", {}):
             try:
                 self._units[markup_obj]["buttons"] = map_
@@ -296,6 +306,8 @@ class Utils(InlineUnit):
         """
         if not markup_obj:
             return None
+        with contextlib.suppress(Exception):
+            self._generate_markup(markup_obj)
         if isinstance(markup_obj, str):
             unit = self._units.get(markup_obj) or {}
             map_ = unit.get("buttons") or []
@@ -310,8 +322,8 @@ class Utils(InlineUnit):
                     continue
                 raw = str(button.get("text") or "•")
                 try:
-                    from .emoji_prem import prem_btn_text
-                    text = prem_btn_text(raw)
+                    from ..utils.emoji_prem import strip_btn_tags
+                    text = strip_btn_tags(raw)
                 except Exception:
                     text = re.sub(
                         r"<[^>]+>",
@@ -345,7 +357,6 @@ class Utils(InlineUnit):
                 elif "copy" in button:
                     item["copy_text"] = {"text": button["copy"]}
                 elif button.get("action") == "close":
-                    # close without prior generate_markup — use stable token
                     cd = button.get("_callback_data") or f"close/{utils.rand(12)}"
                     button["_callback_data"] = cd
                     item["callback_data"] = str(cd)
@@ -353,7 +364,6 @@ class Utils(InlineUnit):
                     if button.get("_callback_data"):
                         item["callback_data"] = str(button["_callback_data"])
                     elif "callback" in button:
-                        # last resort: should not happen after generate_markup
                         continue
                     else:
                         continue
@@ -579,6 +589,64 @@ class Utils(InlineUnit):
 
         return None
 
+    @staticmethod
+    def _tl_button_to_dict(btn) -> dict | None:
+        """Convert Telethon-style buttons (Button.inline/url/switch_inline, raw
+        KeyboardButton*/KeyboardInlineButton) into a Hikka button dict."""
+        if isinstance(btn, dict):
+            return btn
+        inner = getattr(btn, "button", None)
+        if inner is not None and not isinstance(inner, (str, bytes)):
+            btn = inner
+        text = getattr(btn, "text", None)
+        if text is None:
+            return None
+        out: dict[str, typing.Any] = {"text": str(text)}
+        style = getattr(btn, "style", None)
+        if style is not None:
+            for _k in ("bg_primary", "bg_danger", "bg_success"):
+                if getattr(style, _k, False):
+                    out["style"] = {
+                        "bg_primary": "primary",
+                        "bg_danger": "danger",
+                        "bg_success": "success",
+                    }[_k]
+                    break
+        bt = getattr(btn, "type", None)
+        src = bt if bt is not None else btn
+        cname = type(src).__name__
+        data = getattr(src, "data", None)
+        url = getattr(src, "url", None)
+        if "Callback" in cname or (data is not None and url is None and "Url" not in cname):
+            if isinstance(data, (bytes, bytearray)):
+                data = bytes(data).decode("utf-8", errors="ignore")
+            out["data"] = data if data is not None else ""
+        elif "SwitchInline" in cname or "SwitchInline" in type(btn).__name__:
+            q = getattr(src, "query", None) or getattr(btn, "query", "") or ""
+            out["switch_inline_query_current_chat" if getattr(src, "same_peer", False) else "switch_inline_query"] = q
+            out["input"] = q
+        elif url:
+            out["url"] = url
+        elif "Copy" in cname:
+            out["copy"] = getattr(src, "copy_text", "") or ""
+        else:
+            out["data"] = text
+        return out
+
+    def _flatten_tl_markup(self, markup):
+        """Telethon ReplyInlineMarkup / InlineKeyboardMarkup / Button lists -> rows of dicts."""
+        rows = getattr(markup, "rows", None)
+        if rows is None:
+            return markup
+        out = []
+        for row in rows:
+            items = getattr(row, "buttons", row)
+            conv = [self._tl_button_to_dict(b) for b in items]
+            conv = [c for c in conv if c]
+            if conv:
+                out.append(conv)
+        return out
+
     def _normalize_markup(
         self: "InlineManager", reply_markup: HikkariReplyMarkup
     ) -> list[list[dict[str, typing.Any]]]:
@@ -593,7 +661,22 @@ class Utils(InlineUnit):
         if reply_markup is None:
             return []
 
-        # Bot API / aiogram keyboard object
+        if not isinstance(reply_markup, (list, tuple, dict)):
+            reply_markup = self._flatten_tl_markup(reply_markup)
+        if isinstance(reply_markup, (list, tuple)):
+            _conv = []
+            for _row in reply_markup:
+                if isinstance(_row, (list, tuple)):
+                    _r = [self._tl_button_to_dict(b) if not isinstance(b, dict) else b for b in _row]
+                    _conv.append([b for b in _r if b])
+                elif isinstance(_row, dict):
+                    _conv.append(_row)
+                else:
+                    _b = self._tl_button_to_dict(_row)
+                    if _b:
+                        _conv.append([_b])
+            reply_markup = _conv
+
         if not isinstance(reply_markup, (list, dict)):
             for attr in ("inline_keyboard", "keyboard", "to_python", "to_dict"):
                 if hasattr(reply_markup, attr):
@@ -617,14 +700,12 @@ class Utils(InlineUnit):
             ):
                 reply_markup = reply_markup.get("keyboard") or []
             else:
-                # single button — keep same object
                 self._normalize_button_dict(reply_markup, inplace=True)
                 return [[reply_markup]]
 
         if not isinstance(reply_markup, list):
             return []
 
-        # flat list of buttons -> one row
         if reply_markup and any(isinstance(i, dict) for i in reply_markup) and not any(
             isinstance(i, (list, tuple)) for i in reply_markup
         ):
@@ -636,7 +717,6 @@ class Utils(InlineUnit):
         rows = []
         for row in reply_markup:
             if isinstance(row, dict):
-                # mutate aliases in place, keep same object
                 self._normalize_button_dict(row, inplace=True)
                 rows.append([row])
             elif isinstance(row, (list, tuple)):
@@ -657,7 +737,6 @@ class Utils(InlineUnit):
         if not isinstance(button, dict):
             return button
         b = button if inplace else dict(button)
-        # callback_data -> data (Bot API)
         if "callback_data" in b and "data" not in b and "callback" not in b:
             b["data"] = b.pop("callback_data")
         elif "callback_data" in b and "data" not in b:
@@ -740,7 +819,59 @@ class Utils(InlineUnit):
             )
         return text
 
-    async def _edit_unit(
+    async def _edit_unit(self: "InlineManager", *args, **kwargs) -> bool:
+        """Serialise edits of one unit and drop immediate exact duplicates.
+
+        Several code paths may edit the same inline message at nearly the same
+        time (open pre-edit, module's own edit, pagination, ttl). Concurrent
+        edits could land in any order (premium emoji appearing/disappearing),
+        so they are applied strictly one after another.
+        """
+        unit_id = kwargs.get("unit_id")
+        held = _EDIT_HELD.get()
+        if not unit_id or unit_id in held:
+            return await self._edit_unit_impl(*args, **kwargs)
+
+        locks = self.__dict__.setdefault("_edit_locks", {})
+        lock = locks.get(unit_id)
+        if lock is None:
+            lock = locks[unit_id] = asyncio.Lock()
+
+        sig = None
+        with contextlib.suppress(Exception):
+            sig = hash(
+                repr(
+                    (
+                        args[:2],
+                        {
+                            k: v
+                            for k, v in kwargs.items()
+                            if k in ("rich_message", "photo", "gif", "file", "video", "audio")
+                        },
+                    )
+                )
+            )
+        async with lock:
+            last = self.__dict__.setdefault("_edit_last", {}).get(unit_id)
+            now = time.monotonic()
+            if sig is not None and last and last[0] == sig and now - last[1] < 1.0 and last[2]:
+                logger.debug("edit_unit %s: identical edit skipped", unit_id)
+                return True
+            token = _EDIT_HELD.set(held | {unit_id})
+            try:
+                if logger.isEnabledFor(logging.DEBUG):
+                    caller = "/".join(
+                        f"{os.path.basename(f.filename)}:{f.lineno}"
+                        for f in traceback.extract_stack(limit=6)[:-1]
+                    )
+                    logger.debug("edit_unit %s via %s", unit_id, caller)
+                ok = await self._edit_unit_impl(*args, **kwargs)
+            finally:
+                _EDIT_HELD.reset(token)
+            self._edit_last[unit_id] = (sig, time.monotonic(), bool(ok))
+            return ok
+
+    async def _edit_unit_impl(
         self: "InlineManager",
         text: str | None = None,
         reply_markup: HikkariReplyMarkup | None = None,
@@ -790,21 +921,46 @@ class Utils(InlineUnit):
         # If `text` is provided without rich_message — do NOT reuse stale rich HTML
         # (that left config pages stuck on "choose category" with new buttons).
         rm = None
+        _u_rich = self._units.get(unit_id) if unit_id and unit_id in self._units else None
+        _is_rich_unit = bool(
+            _u_rich
+            and (
+                _u_rich.get("type") == "rich"
+                or _u_rich.get("rich_message") is not None
+                or _u_rich.get("rich_html") is not None
+            )
+        )
         if rich_message is not None:
             rm = rich_message
-        elif (
-            text is None
-            and unit_id
-            and unit_id in self._units
-            and self._units[unit_id].get("rich_message") is not None
-        ):
-            rm = self._units[unit_id].get("rich_message")
+        elif _is_rich_unit and text is None and photo is None and gif is None \
+                and file is None and video is None and audio is None:
+            if _u_rich.get("type") == "rich":
+                rm = _u_rich.get("rich_html") or _u_rich.get("rich_message")
+            else:
+                rm = _u_rich.get("rich_message") or _u_rich.get("rich_html")
+        elif _is_rich_unit and _u_rich.get("type") == "rich" and isinstance(text, str):
+            try:
+                from ..utils.rich_api import to_rich_compatible
+                rm = to_rich_compatible(
+                    text if "<p" in text.lower() or "<table" in text.lower()
+                    else f"<p>{text}</p>"
+                )
+            except Exception:
+                rm = None
 
         if rm is not None:
             try:
                 mid = inline_message_id
                 if mid is None and unit_id and unit_id in self._units:
                     mid = self._units[unit_id].get("inline_message_id")
+                    if mid is None and self._units[unit_id].get("type") in ("form", "rich"):
+                        for _ in range(40):
+                            await asyncio.sleep(0.1)
+                            if unit_id not in self._units:
+                                break
+                            mid = self._units[unit_id].get("inline_message_id")
+                            if mid is not None:
+                                break
 
                 # Always keep unit state in sync (buttons + rich payload)
                 if unit_id and unit_id in self._units:
@@ -820,6 +976,19 @@ class Utils(InlineUnit):
                 kb = None
                 with contextlib.suppress(Exception):
                     kb = self.generate_markup(unit_id) if unit_id else None
+
+                if isinstance(rm, str) and "<tg-button" in rm.lower():
+                    with contextlib.suppress(Exception):
+                        from ..utils.rich_api import merge_button_rows
+                        _mk = (
+                            self._units[unit_id].get("buttons")
+                            if unit_id and unit_id in self._units
+                            else reply_markup
+                        ) or reply_markup
+                        if _mk:
+                            rm = merge_button_rows(rm, _mk, unit_id or "")
+                            if unit_id and unit_id in self._units:
+                                self._units[unit_id]["rich_message"] = rm
 
                 with contextlib.suppress(Exception):
                     await self.ensure_inline_ready()
@@ -1061,8 +1230,18 @@ class Utils(InlineUnit):
             return True
 
         if media is None and text is None:
-            logger.error("You must pass either `text` or `media` or `reply_markup`")
-            return False
+            stored = unit.get("text") if unit else None
+            if isinstance(stored, str) and stored.strip():
+                text = stored
+            else:
+                logger.debug(
+                    "Edit skipped: no `text`, `media` or `reply_markup` (unit=%s)",
+                    unit_id,
+                )
+                if query is not None:
+                    with contextlib.suppress(Exception):
+                        await query.answer()
+                return False
 
         if media is None:
             try:
@@ -1414,7 +1593,12 @@ class Utils(InlineUnit):
         if buttons is None:
             buttons = []
 
-        if not isinstance(buttons, (list, dict)):
+        if not isinstance(buttons, (list, tuple, dict)) and not (
+            hasattr(buttons, "rows")
+            or hasattr(buttons, "inline_keyboard")
+            or hasattr(buttons, "button")
+            or hasattr(buttons, "to_dict")
+        ):
             logger.error(
                 "Reply markup ommited because passed type is not valid (%s)",
                 type(buttons),

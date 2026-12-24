@@ -29,45 +29,32 @@ _KV_RE = re.compile(
 )
 
 
-def is_rich_enabled(db: Any = None) -> bool:
+def _config_rich_flag(config: Any) -> bool | None:
+    """Live `rich_mode` of a module config, or None when it has no such option."""
+    if config is None:
+        return None
+    try:
+        keys = config.keys() if hasattr(config, "keys") else ()
+        if "rich_mode" not in keys:
+            return None
+        return bool(config.get("rich_mode"))
+    except Exception:
+        return None
+
+
+def is_rich_enabled(db: Any = None, config: Any = None) -> bool:
+    flag = _config_rich_flag(config)
+    if flag is not None:
+        return flag
     if db is None:
         return False
-    try:
-        for mod, key in (
-            (RICH_DB_MOD, RICH_DB_KEY),
-            ("Settings", "rich_mode"),
-            ("HikkariSettings", "rich_mode"),
-            ("CoreMod", "rich_mode"),
-            ("Help", "rich_mode"),
-            ("HelpMod", "rich_mode"),
-            ("TestMod", "rich_mode"),
-            ("HikkariInfo", "rich_mode"),
-            ("HikkariInfoMod", "rich_mode"),
-            ("HikkariFind", "rich_mode"),
-            ("HikkariFindMod", "rich_mode"),
-            ("Tester", "rich_mode"),
-            ("Test", "rich_mode"),
-        ):
-            with contextlib.suppress(Exception):
-                val = db.get(mod, key, None)
-                if val is not None and bool(val):
-                    return True
-        for mod in (
-            "Settings", "CoreMod", "HikkariSettings", "TestMod", "Help", "HelpMod",
-            "HikkariInfo", "HikkariInfoMod", "test",
-        ):
-            for conf_key in ("__config__", "config"):
-                with contextlib.suppress(Exception):
-                    conf = db.get(mod, conf_key, None)
-                    if isinstance(conf, dict) and conf.get("rich_mode"):
-                        return True
-        return False
-    except Exception:
-        return False
+    with contextlib.suppress(Exception):
+        return bool(db.get(RICH_DB_MOD, RICH_DB_KEY, False))
+    return False
 
 
-def can_use_rich(client: Any = None, db: Any = None) -> bool:
-    if not is_rich_enabled(db):
+def can_use_rich(client: Any = None, db: Any = None, config: Any = None) -> bool:
+    if not is_rich_enabled(db, config):
         return False
     if client is None:
         return False
@@ -89,6 +76,34 @@ def can_use_rich(client: Any = None, db: Any = None) -> bool:
         return False
     except Exception:
         return False
+
+
+def inline_rich_ready(client: Any = None) -> bool:
+    """True when the inline bot (Bot API) is initialised and can host Rich forms."""
+    if client is None:
+        return False
+    with contextlib.suppress(Exception):
+        inline = getattr(getattr(client, "loader", None), "inline", None)
+        if inline is None:
+            inline = getattr(client, "inline", None)
+        if inline is not None:
+            return bool(
+                getattr(inline, "init_complete", False)
+                and getattr(inline, "bot_username", None)
+            )
+    return False
+
+
+def can_use_rich_any(client: Any = None, db: Any = None, config: Any = None) -> bool:
+    """
+    Rich allowed for this user:
+    - Premium  -> native sendRichMessage (can_use_rich)
+    - no Premium -> inline bot / Bot API form (same path Tester uses)
+    `config` may be a module config; its `rich_mode` also enables Rich.
+    """
+    if can_use_rich(client, db, config):
+        return True
+    return bool(is_rich_enabled(db, config) and inline_rich_ready(client))
 
 
 def to_classic_text(text: str) -> str:

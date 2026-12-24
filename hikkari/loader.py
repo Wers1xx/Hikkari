@@ -238,7 +238,113 @@ IMPORT_PIP_ALIASES = {
     "pil": "Pillow",
     "hikkaritl": "hikkaritl",
     "markdown_it": "markdown-it-py",
+    "cv2": "opencv-python-headless",
+    "yaml": "PyYAML",
+    "bs4": "beautifulsoup4",
+    "dotenv": "python-dotenv",
+    "crypto": "pycryptodome",
+    "cryptodome": "pycryptodomex",
+    "dateutil": "python-dateutil",
+    "nacl": "PyNaCl",
+    "telegram": "python-telegram-bot",
+    "git": "GitPython",
+    "serial": "pyserial",
+    "attr": "attrs",
+    "magic": "python-magic",
+    "jwt": "PyJWT",
+    "socks": "PySocks",
+    "OpenSSL": "pyOpenSSL",
+    "fitz": "PyMuPDF",
+    "docx": "python-docx",
+    "pptx": "python-pptx",
+    "skimage": "scikit-image",
+    "googletrans": "googletrans==4.0.0rc1",
+    "speech_recognition": "SpeechRecognition",
+    "ffmpeg": "ffmpeg-python",
+    "multipart": "python-multipart",
+    "psycopg2": "psycopg2-binary",
+    "usb": "pyusb",
+    "zmq": "pyzmq",
 }
+
+_PROVIDED_IMPORTS = frozenset(
+    {
+        "hikkari", "hikka", "heroku", "legacy", "geektg", "friendly_telegram",
+        "telethon", "hikkaritl", "herokutl", "hikkatl", "legacytl",
+        "__future__",
+    }
+)
+
+
+def _real_pkg_installed(dist: str) -> bool:
+    import importlib.metadata as _md
+
+    try:
+        _md.version(dist)
+        return True
+    except Exception:
+        return False
+
+
+def purge_aiogram_shim() -> None:
+    """Drop our light aiogram stand-in so a freshly installed real one is used."""
+    for key in list(sys.modules):
+        if key == "aiogram" or key.startswith("aiogram."):
+            if getattr(sys.modules[key], "__hikkari_shim__", False):
+                del sys.modules[key]
+
+
+def scan_missing_imports(source: str) -> list:
+    """Return pip packages for module-level imports that are not installed.
+
+    Only unconditional top-level imports are considered (imports inside
+    `try:`/functions are optional/lazy), so a module's libraries can be
+    installed *before* it is executed, like Heroku does.
+    """
+    import ast
+    import importlib.util
+
+    try:
+        tree = ast.parse(source)
+    except Exception:
+        return []
+
+    stdlib = getattr(sys, "stdlib_module_names", frozenset())
+    names: list = []
+
+    def _collect(body):
+        for node in body:
+            if isinstance(node, ast.Import):
+                for a in node.names:
+                    names.append(a.name.split(".")[0])
+            elif isinstance(node, ast.ImportFrom):
+                if node.level == 0 and node.module:
+                    names.append(node.module.split(".")[0])
+            elif isinstance(node, ast.If):
+                _collect(node.body)
+                _collect(node.orelse)
+
+    _collect(tree.body)
+
+    missing: list = []
+    for name in dict.fromkeys(names):
+        low = name.lower()
+        if name in stdlib or low in _PROVIDED_IMPORTS:
+            continue
+        if name == "aiogram":
+            if not _real_pkg_installed("aiogram"):
+                missing.append("aiogram")
+            continue
+        try:
+            found = importlib.util.find_spec(name) is not None
+        except (ImportError, ValueError, AttributeError):
+            found = name in sys.modules
+        if found:
+            continue
+        pip_name = IMPORT_PIP_ALIASES.get(name) or IMPORT_PIP_ALIASES.get(low) or name
+        if pip_name not in missing:
+            missing.append(pip_name)
+    return missing
 
 USER_INSTALL = "PIP_TARGET" not in os.environ and "VIRTUAL_ENV" not in os.environ
 
@@ -259,6 +365,18 @@ def patched_import(name: str, *args, **kwargs):
                     return native_import("hikkaritl" + name[8:], *args, **kwargs)
                 except ImportError:
                     return native_import("herokutl" + name[8:], *args, **kwargs)
+            case s if s.startswith("legacytl"):
+                try:
+                    return native_import("hikkaritl" + name[8:], *args, **kwargs)
+                except ImportError:
+                    return native_import("herokutl" + name[8:], *args, **kwargs)
+            case s if s in ("legacy", "friendly_telegram", "geektg") or s.startswith(
+                ("legacy.", "friendly_telegram.", "geektg.")
+            ):
+                root, _, rest = name.partition(".")
+                return native_import(
+                    "hikkari" + (("." + rest) if rest else ""), *args, **kwargs
+                )
             case s if s.startswith("hikkatl"):
                 try:
                     return native_import("hikkaritl" + name[7:], *args, **kwargs)
@@ -276,6 +394,8 @@ def patched_import(name: str, *args, **kwargs):
                 return native_import(name, *args, **kwargs)
             case s if s.startswith("hikkalls"):
                 return native_import(name, *args, **kwargs)
+            case s if s == "heroku" or s.startswith("heroku."):
+                return native_import("hikkari" + name[6:], *args, **kwargs)
             case s if s.startswith("hikka"):
                 # hikka.* → hikkari.*  (legacy modules)
                 return native_import("hikkari" + name[5:], *args, **kwargs)
@@ -292,7 +412,7 @@ builtins.__import__ = patched_import
 def _ensure_tl_aliases():
     try:
         import hikkaritl as _hk
-        for alias in ("telethon", "hikkatl", "herokutl"):
+        for alias in ("telethon", "hikkatl", "herokutl", "legacytl"):
             sys.modules.setdefault(alias, _hk)
             for sub in (
                 "tl",
@@ -326,8 +446,11 @@ _ensure_tl_aliases()
 
 
 def _ensure_aiogram_shim():
-    """Hikka TagAll etc. import aiogram.Bot; Hikkari uses TelethonBot.
-    Provide minimal Bot.set_instance so modules load without aiogram package.
+    """Hikkari uses its own Bot API client, not aiogram.
+
+    Heroku/Hikka modules still do `from aiogram.types import BufferedInputFile`,
+    `from aiogram import Bot` etc. Provide light stand-ins so they import; the
+    bot wrapper (`self.inline.bot`) understands them (`.data` / `.filename`).
     """
     if "aiogram" in sys.modules:
         return
@@ -336,6 +459,8 @@ def _ensure_aiogram_shim():
         return
     except Exception:
         pass
+
+    import types as _t
 
     class _Bot:
         _instance = None
@@ -352,15 +477,77 @@ def _ensure_aiogram_shim():
         def __init__(self, *a, **k):
             pass
 
-    class _AiogramMod:
-        Bot = _Bot
+    class _InputFile:
+        def __init__(self, data=b"", filename=None, path=None, **_):
+            self.data = data
+            self.filename = filename or (os.path.basename(path) if path else "file")
+            self.path = path
 
-    sys.modules.setdefault("aiogram", _AiogramMod())
-    sys.modules.setdefault("aiogram.bot", type(sys)("aiogram.bot"))
-    try:
-        sys.modules["aiogram.bot"].Bot = _Bot
-    except Exception:
-        pass
+        def read(self, *a, **k):
+            if self.data:
+                return self.data
+            if self.path:
+                with open(self.path, "rb") as fh:
+                    return fh.read()
+            return b""
+
+    class BufferedInputFile(_InputFile):
+        def __init__(self, file=b"", filename="file", **kw):
+            super().__init__(
+                data=file if isinstance(file, (bytes, bytearray)) else b"",
+                filename=filename,
+                **kw,
+            )
+
+        @classmethod
+        def from_file(cls, path, filename=None, **_):
+            with open(path, "rb") as fh:
+                return cls(fh.read(), filename or os.path.basename(path))
+
+    class FSInputFile(_InputFile):
+        def __init__(self, path, filename=None, **_):
+            with open(path, "rb") as fh:
+                data = fh.read()
+            super().__init__(data=data, filename=filename or os.path.basename(path), path=path)
+
+    class URLInputFile(_InputFile):
+        def __init__(self, url, filename=None, **_):
+            super().__init__(data=b"", filename=filename or "file")
+            self.url = url
+
+    def _stub_getattr(mod_name):
+        cache = {}
+
+        def __getattr__(name):
+            if name.startswith("__"):
+                raise AttributeError(name)
+            if name not in cache:
+                cache[name] = type(name, (), {"__init__": lambda self, *a, **k: None})
+            return cache[name]
+
+        return __getattr__
+
+    def _mod(name, **attrs):
+        m = _t.ModuleType(name)
+        m.__path__ = []  # behave like a package
+        m.__hikkari_shim__ = True
+        m.__dict__.update(attrs)
+        m.__getattr__ = _stub_getattr(name)
+        sys.modules[name] = m
+        return m
+
+    root = _mod("aiogram", Bot=_Bot)
+    _mod("aiogram.bot", Bot=_Bot)
+    types_mod = _mod(
+        "aiogram.types",
+        BufferedInputFile=BufferedInputFile,
+        FSInputFile=FSInputFile,
+        URLInputFile=URLInputFile,
+        InputFile=_InputFile,
+    )
+    for sub in ("exceptions", "enums", "filters", "utils", "client", "fsm", "methods"):
+        _mod(f"aiogram.{sub}")
+    root.types = types_mod
 
 
 _ensure_aiogram_shim()
@@ -872,6 +1059,7 @@ class Modules:
         except Exception:
             pass
         self._failed_module_names = []
+        self._failed_modules = {}
         external_mods = []
 
         if not mods:
@@ -952,6 +1140,7 @@ class Modules:
                             ("telethon", "hikkaritl"),
                             ("herokutl", "hikkaritl"),
                             ("hikkatl", "hikkaritl"),
+                            ("legacytl", "hikkaritl"),
                         ):
                             _src = _src.replace(f"from {_a}", f"from {_b}").replace(
                                 f"import {_a}", f"import {_b}"
@@ -968,6 +1157,12 @@ class Modules:
                 except Exception as e:
                     logger.exception("Failed to load module %s due to %s:", mod, e)
                     failed.append(f"{os.path.basename(str(mod))} ({type(e).__name__})")
+                    with contextlib.suppress(Exception):
+                        self._failed_modules[os.path.basename(str(mod))] = {
+                            "path": str(mod),
+                            "origin": origin,
+                            "error": f"{type(e).__name__}: {e}",
+                        }
 
         await asyncio.gather(*[_one(m) for m in modules])
         if failed:
@@ -1810,3 +2005,25 @@ class Modules:
                 )
 
         return True
+
+
+def _ensure_heroku_aliases():
+    """`sys.modules.get("heroku")` / `import heroku.xxx` for Heroku-only modules."""
+    pkg = sys.modules.get("hikkari")
+    if pkg is None:
+        return
+    for alias in ("heroku", "hikka"):
+        sys.modules.setdefault(alias, pkg)
+    for sub in (
+        "loader", "types", "utils", "inline", "inline.types", "database",
+        "security", "translations", "validators", "main", "version",
+    ):
+        full = f"hikkari.{sub}"
+        mod = sys.modules.get(full)
+        if mod is None:
+            continue
+        for alias in ("heroku", "hikka"):
+            sys.modules.setdefault(f"{alias}.{sub}", mod)
+
+
+_ensure_heroku_aliases()
