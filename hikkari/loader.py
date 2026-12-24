@@ -948,30 +948,31 @@ def need_update(*update_types: BotUpdateType):
 
 
 
+_TL_NAMES = ("telethon", "herokutl", "hikkatl", "legacytl")
+_TL_IMPORT_RE = re.compile(
+    r"^([ \t]*)import[ \t]+(" + "|".join(_TL_NAMES) + r")((?:\.\w+)*)(?:[ \t]+as[ \t]+(\w+))?[ \t]*$",
+    re.M,
+)
+
+
+def _tl_import_sub(m: "re.Match") -> str:
+    indent, old, sub, alias = m.group(1), m.group(2), m.group(3), m.group(4)
+    if alias:
+        return f"{indent}import hikkaritl{sub} as {alias}"
+    if sub:
+        return (
+            f"{indent}import hikkaritl{sub}\n"
+            f"{indent}import hikkaritl as {old}"
+        )
+    return f"{indent}import hikkaritl as {old}"
+
+
 def _normalize_external_source(src: str) -> str:
-    """Rewrite telethon/herokutl/hikkatl imports to hikkaritl for external modules."""
     if not src:
         return src
-    # from telethon... / import telethon...
-    pairs = (
-        ("telethon", "hikkaritl"),
-        ("herokutl", "hikkaritl"),
-        ("hikkatl", "hikkaritl"),
-        ("heroku.tl", "hikkaritl"),
-    )
-    out = src
-    for old, new in pairs:
-        # from X import / from X.Y import
-        out = re.sub(
-            rf"(from\s+){re.escape(old)}(\b)",
-            rf"\1{new}\2",
-            out,
-        )
-        out = re.sub(
-            rf"(import\s+){re.escape(old)}(\b)",
-            rf"\1{new}\2",
-            out,
-        )
+    out = _TL_IMPORT_RE.sub(_tl_import_sub, src)
+    for old in _TL_NAMES:
+        out = re.sub(rf"(from\s+){old}(\b)", r"\1hikkaritl\2", out)
     return out
 
 
@@ -1136,15 +1137,7 @@ class Modules:
                         Path(mod).read_text, encoding="utf-8"
                     )
                     if origin == "<file>":
-                        for _a, _b in (
-                            ("telethon", "hikkaritl"),
-                            ("herokutl", "hikkaritl"),
-                            ("hikkatl", "hikkaritl"),
-                            ("legacytl", "hikkaritl"),
-                        ):
-                            _src = _src.replace(f"from {_a}", f"from {_b}").replace(
-                                f"import {_a}", f"import {_b}"
-                            )
+                        _src = _normalize_external_source(_src)
                     spec = importlib.machinery.ModuleSpec(
                         module_name,
                         StringLoader(_src, user_friendly_origin),
