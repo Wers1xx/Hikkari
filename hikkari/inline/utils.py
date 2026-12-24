@@ -185,9 +185,9 @@ class Utils(InlineUnit):
                     # Heroku-compatible: plain text + optional style + icon (document_id)
                     _raw_txt = str(button.get("text") or "•")
                     try:
-                        from ..utils.emoji_prem import prem_btn_text
+                        from ..utils.emoji_prem import strip_btn_tags
 
-                        _raw_txt = prem_btn_text(_raw_txt) or _raw_txt
+                        _raw_txt = strip_btn_tags(_raw_txt) or _raw_txt
                     except Exception:
                         _raw_txt = re.sub(r"<[^>]+>", "", _raw_txt)
                     btn_kwargs = {"text": _raw_txt.strip() or "•"}
@@ -322,8 +322,8 @@ class Utils(InlineUnit):
                     continue
                 raw = str(button.get("text") or "•")
                 try:
-                    from ..utils.emoji_prem import prem_btn_text
-                    text = prem_btn_text(raw)
+                    from ..utils.emoji_prem import strip_btn_tags
+                    text = strip_btn_tags(raw)
                 except Exception:
                     text = re.sub(
                         r"<[^>]+>",

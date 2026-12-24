@@ -535,12 +535,13 @@ class Form(InlineUnit):
             return False
         except Exception as e:
             ename = type(e).__name__
-            soft = (
+            media_fail = (
                 "WebpageCurl" in ename
                 or "WebpageCurl" in str(e)
-                or "No query results" in str(e)
+                or (ename == "ValueError" and "was unsuccessful" in str(e))
             )
-            if "WebpageCurl" in ename or "WebpageCurl" in str(e):
+            soft = media_fail or "No query results" in str(e)
+            if media_fail:
                 unit = self._units.get(unit_id) or {}
                 for media_key in ("photo", "gif", "video", "file"):
                     bad_url = unit.get(media_key)
