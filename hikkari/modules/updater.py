@@ -381,19 +381,17 @@ class UpdaterMod(loader.Module):
     def _markup(self):
         """Update / Diff buttons."""
         buttons = [
-            {
-                "text": self._ui("update"),
-                "data": "hikkari/update",
-                "style": "primary",
-            },
-            {
-                "text": self._ui("diff"),
-                "data": "hikkari/upd_diff",
-            },
-            {
-                "text": self._ui("ignore"),
-                "data": "hikkari/ignore_upd",
-            },
+            [
+                {
+                    "text": self._ui("update"),
+                    "data": "hikkari/update",
+                    "style": "primary",
+                }
+            ],
+            [
+                {"text": self._ui("diff"), "data": "hikkari/upd_diff"},
+                {"text": self._ui("ignore"), "data": "hikkari/ignore_upd"},
+            ],
         ]
         try:
             return self.inline.generate_markup(buttons)
@@ -546,7 +544,7 @@ class UpdaterMod(loader.Module):
             lines.append(f"<i>{utils.escape_html(self._ui('more').format(extra))}</i>")
         title = self._ui("title")
         return (
-            f"⚜️ <b>{utils.escape_html(title)}</b>\n"
+            f"<tg-emoji emoji-id=5280488503170335617>⚜️</tg-emoji> <b>{utils.escape_html(title)}</b>\n"
             f"<code>{current[:7]}</code> → <code>{pending[:7]}</code>\n\n"
             f"<blockquote>" + "\n".join(lines) + "</blockquote>"
         )
@@ -616,7 +614,7 @@ class UpdaterMod(loader.Module):
         import io
 
         plain = []
-        short = [f"📄 <b>{utils.escape_html(self._ui('diff_title'))}</b>"]
+        short = [f"<tg-emoji emoji-id=5956561916573782596>📄</tg-emoji> <b>{utils.escape_html(self._ui('diff_title'))}</b>"]
         for c, t, files in zip(shown, titles, stats):
             t = self._commit_msg(c)[0] if isinstance(t, Exception) else t
             ins = sum(f.get("insertions", 0) for f in files.values())
@@ -730,22 +728,22 @@ class UpdaterMod(loader.Module):
         ).lower()[:2]
         _cap = {
             "ru": (
-                "⚜️ <b>Доступно обновление Hikkari</b>\n"
+                "<tg-emoji emoji-id=5280488503170335617>⚜️</tg-emoji> <b>Доступно обновление Hikkari</b>\n"
                 "<code>{c}</code> → <code>{p}</code>\n"
                 "Нажми виджет ниже, чтобы увидеть список изменений."
             ),
             "en": (
-                "⚜️ <b>Hikkari update available</b>\n"
+                "<tg-emoji emoji-id=5280488503170335617>⚜️</tg-emoji> <b>Hikkari update available</b>\n"
                 "<code>{c}</code> → <code>{p}</code>\n"
                 "Tap the widget below to see the changelog."
             ),
             "uk": (
-                "⚜️ <b>Доступне оновлення Hikkari</b>\n"
+                "<tg-emoji emoji-id=5280488503170335617>⚜️</tg-emoji> <b>Доступне оновлення Hikkari</b>\n"
                 "<code>{c}</code> → <code>{p}</code>\n"
                 "Натисни віджет нижче, щоб побачити список змін."
             ),
             "uz": (
-                "⚜️ <b>Hikkari yangilanishi mavjud</b>\n"
+                "<tg-emoji emoji-id=5280488503170335617>⚜️</tg-emoji> <b>Hikkari yangilanishi mavjud</b>\n"
                 "<code>{c}</code> → <code>{p}</code>\n"
                 "O'zgarishlar ro'yxatini ko'rish uchun vidjetni bosing."
             ),
@@ -833,7 +831,9 @@ class UpdaterMod(loader.Module):
         text = _to_bot_html(text)
         chat_id = int(self.tg_id)
 
-        if reply_markup is None or reply_markup == getattr(self, "_last_markup", None):
+        if "tg-emoji" not in text and (
+            reply_markup is None or reply_markup == getattr(self, "_last_markup", None)
+        ):
             m = await self._send_owner_notice_http(text, chat_id)
             if m is not None:
                 return m
@@ -1236,6 +1236,32 @@ class UpdaterMod(loader.Module):
         with contextlib.suppress(Exception):
             self.db.set("Updater", "selfupdate_chat", None)
             self.db.set("Updater", "selfupdate_mid", None)
+
+    async def _purge_status_later(self, msg: str, delay: int = 60) -> None:
+        plain = html_mod.unescape(re.sub(r"<[^>]+>", "", str(msg or "")))
+        plain = re.sub(r"^[^\w]+", "", plain.strip())
+        marker = plain[:18].strip()
+        if len(marker) < 6:
+            return
+        await asyncio.sleep(max(1, int(delay)))
+        chats = []
+        with contextlib.suppress(Exception):
+            c, _m = self._load_status_delete_target()
+            if c:
+                chats.append(int(c))
+        with contextlib.suppress(Exception):
+            chats.append(int(self.inline.bot_id))
+        with contextlib.suppress(Exception):
+            chats.append(int(self._client.tg_id))
+        for chat in dict.fromkeys(chats):
+            ids = []
+            with contextlib.suppress(Exception):
+                async for m in self._client.iter_messages(chat, limit=25):
+                    if getattr(m, "out", False) and marker in (m.raw_text or ""):
+                        ids.append(m.id)
+            if ids:
+                with contextlib.suppress(Exception):
+                    await self._client.delete_messages(chat, ids)
 
     async def _delete_status_form_later(
         self,
@@ -2309,6 +2335,7 @@ class UpdaterMod(loader.Module):
 
         msg = self.strings["success"].format(utils.ascii_face(), took)
         ms = self.get("selfupdatemsg")
+        asyncio.ensure_future(self._purge_status_later(msg, 60))
 
         if legacy_message_ref := self._parse_legacy_update_message_ref(ms):
             chat_id, message_id = legacy_message_ref
@@ -2379,6 +2406,8 @@ class UpdaterMod(loader.Module):
                 "secure_boot_complete" if secure_boot else "full_success"
             ].format(utils.ascii_face(), took)
 
+        asyncio.ensure_future(self._purge_status_later(msg, 60))
+
         if ms is None:
             return
 
@@ -2427,7 +2456,7 @@ class UpdaterMod(loader.Module):
             self._store_status_delete_target(chat_id, message_id)
             asyncio.ensure_future(
                 self._delete_status_form_later(
-                    chat_id, message_id, delay=30, inline_id=None
+                    chat_id, message_id, delay=60, inline_id=None
                 )
             )
             return
@@ -2470,7 +2499,7 @@ class UpdaterMod(loader.Module):
             self._delete_status_form_later(
                 chat_id,
                 message_id,
-                delay=30,
+                delay=60,
                 inline_id=str(ms) if ms and ":" not in str(ms) else None,
             )
         )
