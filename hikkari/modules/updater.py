@@ -2270,20 +2270,12 @@ class UpdaterMod(loader.Module):
                                     None,
                                     ignore_migrated=True,
                                 )
-                                if "hikkari" in dialog.name
-                                or "Hikkari" in dialog.name
-                                and dialog.is_channel
+                                if "hikkari" in (dialog.name or "").lower()
                                 or (
                                     self._client.loader.inline.init_complete
                                     and dialog.entity.id
                                     == self._client.loader.inline.bot_id
                                 )
-                                or dialog.entity.id
-                                in [
-                                    2445389036,
-                                    2341345589,
-                                    2410964167,
-                                ]  # official hikkari chats
                             ],
                             emoticon="🐱",
                             exclude_peers=[],
