@@ -1497,13 +1497,32 @@ class LoaderMod(loader.Module):
                 limit=256 * 1024,  # cap pipe buffers — heavy wheels spam logs
             )
 
-            try:
-                out, err = await asyncio.wait_for(pip.communicate(), timeout=420)
-            except asyncio.TimeoutError:
-                with contextlib.suppress(Exception):
-                    pip.kill()
-                logger.error("Pip requirements install timed out: %s", " ".join(cmd))
-                return False
+            logger.info("pip install started: %s", " ".join(requirements))
+            _t0 = time.monotonic()
+            _task = asyncio.ensure_future(pip.communicate())
+            while True:
+                done, _ = await asyncio.wait({_task}, timeout=20)
+                if done:
+                    out, err = _task.result()
+                    break
+                _spent = int(time.monotonic() - _t0)
+                logger.warning(
+                    "pip still running after %ss (pid %s): %s",
+                    _spent,
+                    pip.pid,
+                    " ".join(requirements),
+                )
+                if _spent >= 420:
+                    with contextlib.suppress(Exception):
+                        pip.kill()
+                    _task.cancel()
+                    logger.error(
+                        "Pip requirements install timed out: %s", " ".join(cmd)
+                    )
+                    return False
+            logger.info(
+                "pip install finished in %.1fs, code %s", time.monotonic() - _t0, pip.returncode
+            )
         except Exception:
             logger.exception("Pip requirements install failed to start: %s", cmd)
             return False
