@@ -1445,16 +1445,45 @@ class LoaderMod(loader.Module):
         )
         need_user_flag = loader.USER_INSTALL and not is_venv
 
+        def _missing(reqs):
+            try:
+                from importlib import metadata as _md
+                from packaging.requirements import Requirement
+            except Exception:
+                return list(reqs)
+            todo = []
+            for r in reqs:
+                try:
+                    if "://" in str(r) or "@" in str(r):
+                        todo.append(r)
+                        continue
+                    rq = Requirement(str(r))
+                    if rq.marker and not rq.marker.evaluate():
+                        continue
+                    if rq.specifier.contains(_md.version(rq.name), prereleases=True):
+                        continue
+                except Exception:
+                    pass
+                todo.append(r)
+            return todo
+
+        requirements = await asyncio.to_thread(_missing, requirements)
+        if not requirements:
+            return True
+
         cmd = [
             sys.executable,
             "-m",
             "pip",
             "install",
-            "--upgrade",
             "-q",
             "--disable-pip-version-check",
             "--no-warn-script-location",
             "--prefer-binary",
+            "--timeout",
+            "30",
+            "--retries",
+            "2",
             *(["--user"] if need_user_flag else []),
             *requirements,
         ]
@@ -1468,7 +1497,13 @@ class LoaderMod(loader.Module):
                 limit=256 * 1024,  # cap pipe buffers — heavy wheels spam logs
             )
 
-            out, err = await pip.communicate()
+            try:
+                out, err = await asyncio.wait_for(pip.communicate(), timeout=420)
+            except asyncio.TimeoutError:
+                with contextlib.suppress(Exception):
+                    pip.kill()
+                logger.error("Pip requirements install timed out: %s", " ".join(cmd))
+                return False
         except Exception:
             logger.exception("Pip requirements install failed to start: %s", cmd)
             return False
