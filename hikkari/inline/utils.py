@@ -1034,11 +1034,14 @@ class Utils(InlineUnit):
                         )
                         return True
                     except Exception as e:
-                        logger.warning(
-                            "edit_rich_message failed, classic path: %s",
-                            e,
-                            exc_info=True,
-                        )
+                        if "MessageIdInvalid" in type(e).__name__ or "MESSAGE_ID_INVALID" in str(e).upper():
+                            logger.debug("edit_rich_message: message id not editable: %s", e)
+                        else:
+                            logger.warning(
+                                "edit_rich_message failed, classic path: %s",
+                                e,
+                                exc_info=True,
+                            )
 
                 if mid:
                     pure = isinstance(rm, str) and "<tg-button" in rm
