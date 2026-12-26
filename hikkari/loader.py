@@ -24,6 +24,7 @@ import contextlib
 import contextvars
 import copy
 import importlib
+import importlib.abc
 import importlib.machinery
 import importlib.util
 import inspect
@@ -440,6 +441,27 @@ def _ensure_tl_aliases():
                     pass
     except Exception:
         pass
+
+
+_TL_NAMES = ("telethon", "hikkatl", "herokutl", "legacytl")
+
+
+class _TLAliasFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    def find_spec(self, fullname, path=None, target=None):
+        head, _, rest = fullname.partition(".")
+        if head in _TL_NAMES and rest:
+            return importlib.machinery.ModuleSpec(fullname, self)
+        return None
+
+    def create_module(self, spec):
+        return importlib.import_module("hikkaritl." + spec.name.partition(".")[2])
+
+    def exec_module(self, module):
+        return None
+
+
+if not any(isinstance(f, _TLAliasFinder) for f in sys.meta_path):
+    sys.meta_path.insert(0, _TLAliasFinder())
 
 
 _ensure_tl_aliases()
@@ -948,34 +970,6 @@ def need_update(*update_types: BotUpdateType):
 
 
 
-_TL_NAMES = ("telethon", "herokutl", "hikkatl", "legacytl")
-_TL_IMPORT_RE = re.compile(
-    r"^([ \t]*)import[ \t]+(" + "|".join(_TL_NAMES) + r")((?:\.\w+)*)(?:[ \t]+as[ \t]+(\w+))?[ \t]*$",
-    re.M,
-)
-
-
-def _tl_import_sub(m: "re.Match") -> str:
-    indent, old, sub, alias = m.group(1), m.group(2), m.group(3), m.group(4)
-    if alias:
-        return f"{indent}import hikkaritl{sub} as {alias}"
-    if sub:
-        return (
-            f"{indent}import hikkaritl{sub}\n"
-            f"{indent}import hikkaritl as {old}"
-        )
-    return f"{indent}import hikkaritl as {old}"
-
-
-def _normalize_external_source(src: str) -> str:
-    if not src:
-        return src
-    out = _TL_IMPORT_RE.sub(_tl_import_sub, src)
-    for old in _TL_NAMES:
-        out = re.sub(rf"(from\s+){old}(\b)", r"\1hikkaritl\2", out)
-    return out
-
-
 class Modules:
     """Stores all registered modules"""
 
@@ -1136,8 +1130,6 @@ class Modules:
                     _src = await asyncio.to_thread(
                         Path(mod).read_text, encoding="utf-8"
                     )
-                    if origin == "<file>":
-                        _src = _normalize_external_source(_src)
                     spec = importlib.machinery.ModuleSpec(
                         module_name,
                         StringLoader(_src, user_friendly_origin),
