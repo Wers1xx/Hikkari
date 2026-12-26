@@ -390,7 +390,7 @@ class UpdaterMod(loader.Module):
             ],
             [
                 {"text": self._ui("diff"), "data": "hikkari/upd_diff"},
-                {"text": self._ui("ignore"), "data": "hikkari/ignore_upd"},
+                {"text": self._ui("ignore"), "data": "hikkari/ignore_upd", "style": "danger"},
             ],
         ]
         try:
@@ -2153,28 +2153,6 @@ class UpdaterMod(loader.Module):
 
         if not self.get("autoupdate_answered"):
             self.set("autoupdate_answered", self.get("autoupdate", False))
-
-        # Markup always available for poller (even if bot is late)
-        def _mk():
-            try:
-                return self.inline.generate_markup(
-                    [
-                        {
-                            "text": self.strings["update"],
-                            "data": "hikkari/update",
-                            "style": "primary",
-                        },
-                        {
-                            "text": self.strings["ignore"],
-                            "data": "hikkari/ignore_upd",
-                            "style": "danger",
-                        },
-                    ]
-                )
-            except Exception:
-                return None
-
-        self._markup = _mk
 
         if self.get("selfupdatemsg") is not None:
             try:
