@@ -263,8 +263,16 @@ class HikkariBackupMod(loader.Module):
                 return
 
             await asyncio.sleep(
-                self.get("last_backup") + self.get("period") - time.time()
+                max(0, self.get("last_backup") + self.get("period") - time.time())
             )
+
+            if (
+                not getattr(self.inline, "bot", None)
+                or not await utils.get_topic_id(self._db, "Backups")
+                or not self._peer_channel()
+            ):
+                await asyncio.sleep(300)
+                return
 
             db = io.BytesIO(
                 orjson.dumps(
@@ -328,6 +336,7 @@ class HikkariBackupMod(loader.Module):
             raise
         except Exception:
             logger.exception("HikkariBackup failed")
+            await asyncio.sleep(300)
             await asyncio.sleep(60)
 
     @loader.callback_handler()

@@ -234,6 +234,8 @@ VALID_APT_PACKAGES = re.compile(
     re.MULTILINE,
 )
 
+_PIP_LOCK = asyncio.Lock()
+
 IMPORT_PIP_ALIASES = {
     "sklearn": "scikit-learn",
     "pil": "Pillow",
@@ -1178,53 +1180,55 @@ class Modules:
         )
 
         async def _exec_module():
-            attempted = False
+            tried: set = set()
             while True:
                 try:
                     spec.loader.exec_module(module)
                     break
                 except ImportError as e:
-                    if not spec.loader.data or attempted:
+                    if not spec.loader.data or len(tried) >= 8:
                         raise
 
                     data = spec.loader.data
                     if isinstance(data, bytes):
                         data = data.decode("utf-8", errors="ignore")
 
-                    match = VALID_PIP_PACKAGES.search(data)
-                    if not match:
+                    exc_name = (getattr(e, "name", None) or "").lower()
+                    top = exc_name.split(".")[0]
+                    if top in tried:
                         raise
 
-                    requirements = list(
-                        filter(
-                            lambda x: not x.startswith(("-", "_", ".")),
-                            map(
-                                str.strip,
-                                match.group(1).split(),
-                            ),
+                    requirements = []
+                    match = VALID_PIP_PACKAGES.search(data)
+                    if match:
+                        requirements = list(
+                            filter(
+                                lambda x: not x.startswith(("-", "_", ".")),
+                                map(str.strip, match.group(1).split()),
+                            )
                         )
+
+                    internal = top.startswith(
+                        ("hikka", "hikkari", "heroku", "herokutl", "legacy", "telethon", "friendly_telegram", "geektg")
                     )
-
-                    exc_name = (getattr(e, "name", None) or "").lower()
-
-                    # Only install declared requires + known aliases — not random import names
-                    alias = IMPORT_PIP_ALIASES.get(exc_name, "")
-                    if alias and alias not in requirements:
-                        requirements.append(alias)
+                    if top and top.isidentifier() and not internal:
+                        pip_name = IMPORT_PIP_ALIASES.get(top, "") or top
+                        if pip_name not in requirements:
+                            requirements.append(pip_name)
                     requirements = [r for r in requirements if r and r[0] not in "-_."]
                     if not requirements:
                         raise
                     loader_mod = self.lookup("LoaderMod")
                     if loader_mod is None:
                         raise
-                    result = await loader_mod.install_requirements(requirements)
+                    tried.add(top)
+                    async with _PIP_LOCK:
+                        result = await loader_mod.install_requirements(requirements)
 
                     importlib.invalidate_caches()
 
                     if not result:
                         raise
-
-                    attempted = True
 
         await _exec_module()
 
