@@ -389,7 +389,7 @@ class UpdaterMod(loader.Module):
                 }
             ],
             [
-                {"text": self._ui("diff"), "data": "hikkari/upd_diff"},
+                {"text": self._ui("diff"), "data": "hikkari/upd_diff", "style": "success"},
                 {"text": self._ui("ignore"), "data": "hikkari/ignore_upd", "style": "danger"},
             ],
         ]
@@ -403,7 +403,7 @@ class UpdaterMod(loader.Module):
         return [
             [{"text": self._ui("update"), "callback_data": "hikkari/update"}],
             [
-                {"text": self._ui("diff"), "callback_data": "hikkari/upd_diff"},
+                {"text": self._ui("diff"), "callback_data": "hikkari/upd_diff", "style": "success"},
                 {"text": self._ui("ignore"), "callback_data": "hikkari/ignore_upd"},
             ],
         ]
