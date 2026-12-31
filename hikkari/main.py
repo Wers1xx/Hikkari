@@ -1204,6 +1204,8 @@ class Hikkari:
                     "." if pref is None else pref,
                 )
                 bot = client.hikkari_inline.bot
+                if bot is None:
+                    raise RuntimeError("skip_badge_no_inline_bot")
                 # Prefer local asset, then URL (Heroku-style), then text-only
                 sent = False
                 with contextlib.suppress(Exception):

@@ -431,6 +431,10 @@ class TelegramLogsHandler(logging.Handler):
                 if client_id not in self._queue:
                     continue
 
+                if getattr(self._mods[client_id].inline, "bot", None) is None:
+                    self._queue[client_id] = self._queue[client_id][-100:]
+                    continue
+
                 if len(self._queue[client_id]) > 5:
                     logfile = io.BytesIO(
                         "".join(self._queue[client_id]).encode("utf-8")

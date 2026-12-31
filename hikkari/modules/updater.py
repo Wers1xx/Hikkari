@@ -199,6 +199,13 @@ class UpdaterMod(loader.Module):
         try:
             await utils.run_sync(self._fetch_branch, pref)
             with git.Repo(self._repo_dir()) as repo:
+                if f"origin/{pref}" not in [r.name for r in repo.remotes.origin.refs]:
+                    logger.info(
+                        "Branch %s is not available on origin, staying on %s",
+                        pref,
+                        cur,
+                    )
+                    return
                 try:
                     repo.git.checkout("-B", pref, f"origin/{pref}")
                 except Exception:
@@ -1422,24 +1429,23 @@ class UpdaterMod(loader.Module):
         chat_id, message_id = self._load_status_delete_target()
         if chat_id is not None and message_id is not None:
             with contextlib.suppress(Exception):
-                uid = int(self._client.tg_id)
-                ref = f"{uid}:{int(message_id)}"
+                ref = f"{int(chat_id)}:{int(message_id)}"
                 if not imid:
                     self.set("selfupdatemsg", ref)
                     self.db.set("Updater", "selfupdatemsg", ref)
-                self._store_status_delete_target(uid, message_id)
+                self._store_status_delete_target(chat_id, message_id)
                 (Path.cwd() / ".hikkari_restart_status").write_text(
-                    f"{uid}:{int(message_id)}", encoding="utf-8"
+                    f"{int(chat_id)}:{int(message_id)}", encoding="utf-8"
                 )
         elif not imid:
             with contextlib.suppress(Exception):
                 mid = getattr(target, "id", None) or getattr(target, "message_id", None)
                 if mid is not None:
-                    uid = int(self._client.tg_id)
-                    ref = f"{uid}:{int(mid)}"
+                    cid = int(utils.get_chat_id(target))
+                    ref = f"{cid}:{int(mid)}"
                     self.set("selfupdatemsg", ref)
                     self.db.set("Updater", "selfupdatemsg", ref)
-                    self._store_status_delete_target(uid, mid)
+                    self._store_status_delete_target(cid, mid)
 
         # Persist delete target across process restart (db + file)
         with contextlib.suppress(Exception):
