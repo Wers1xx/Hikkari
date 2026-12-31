@@ -3,6 +3,9 @@
 ## ✨ Hikkari 2.2.2
 
  - inline bot: a deleted or deactivated bot no longer crashes startup, its token is dropped and skipped in BotFather search
+ - inline bot search prefers bots named Hikkari*, checks that the token works and turns inline mode on when it is off
+ - restart status message is edited in the chat where it was started, also after .ch_bot_token and restoreall
+ - update does not fail when the saved branch is missing on origin
  - config buttons keep their emoji
  - update notice has premium emoji, a green Diff button and the status message is removed after a minute
  - Hikkari folder contains only Hikkari chats and the inline bot

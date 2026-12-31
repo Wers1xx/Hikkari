@@ -60,15 +60,15 @@ class InlineStuff(loader.Module):
 
 
     async def _restart_userbot(self, message: Message = None):
-        """Soft restart without requiring RestartMod."""
-        if message is not None:
-            with contextlib.suppress(Exception):
-                await utils.answer(message, self.strings.get("restarting", self.strings.get("restart", "🔄 Restarting…")))
-        # database.save() is SYNC — must not await
         with contextlib.suppress(Exception):
             if hasattr(self, "_db") and hasattr(self._db, "save"):
                 self._db.save()
-        # small delay so filesystem flush settles on UserLand
+        upd = None
+        with contextlib.suppress(Exception):
+            upd = self.lookup("Updater")
+        if message is not None and upd is not None:
+            await upd.restart_common(message)
+            return
         import asyncio
         with contextlib.suppress(Exception):
             await asyncio.sleep(0.4)
@@ -159,18 +159,19 @@ class InlineStuff(loader.Module):
         if not args or not re.match(r"[0-9]{8,10}:[a-zA-Z0-9_-]{35,}", args):
             await utils.answer(message, self.strings["token_invalid"])
             return
-        from ..inline.token_obtainment import _persist_bot_token
-        _persist_bot_token(self._db, args)
+        from ..inline.token_obtainment import _persist_bot_token, _dead_bots
+
+        args = args.strip()
+        _persist_bot_token(self._db, args, tg_id=self.tg_id)
+        with contextlib.suppress(Exception):
+            dead = _dead_bots(self._db)
+            if dead.pop(args.split(":", 1)[0], None) is not None:
+                self._db.set("hikkari.inline", "dead_bots", dead)
         self._db.set("hikkari.inline", "skip_inline", False)
         self._db.set("hikkari.inline", "allow_auto_create", False)
         self._db.set("hikkari.inline", "setup_prompted", True)
-        await utils.answer(
-            message,
-            self.strings.get(
-                "token_set_restart",
-                self.strings["bot_updated"],
-            ),
-        )
+        self._db.set("hikkari.inline", "owner_id", int(self.tg_id))
+        self._db.save()
         await self._restart_userbot(message)
 
     @loader.command()

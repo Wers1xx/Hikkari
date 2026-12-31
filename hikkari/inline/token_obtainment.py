@@ -176,6 +176,35 @@ def _load_bot_token(db, tg_id: int | None = None) -> str | None:
     return token
 
 
+_TOKEN_PATTERN = re.compile(r"[0-9]{6,12}:[A-Za-z0-9_-]{30,}")
+
+
+async def _bot_get_me(token: str) -> dict | None:
+    try:
+        import aiohttp
+
+        timeout = aiohttp.ClientTimeout(total=12)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.get(
+                f"https://api.telegram.org/bot{token}/getMe"
+            ) as resp:
+                if resp.status in (401, 403, 404):
+                    return {"ok": False}
+                data = await resp.json(content_type=None)
+                return data if isinstance(data, dict) else None
+    except Exception:
+        logger.debug("getMe check failed", exc_info=True)
+        return None
+
+
+def _mark_dead_bot(db, uid: str, username: str = "") -> None:
+    dead = _dead_bots(db)
+    dead[str(uid)] = username or dead.get(str(uid), "")
+    with contextlib.suppress(Exception):
+        db.set("hikkari.inline", "dead_bots", dead)
+        db.save()
+
+
 def _dead_bots(db) -> dict:
     try:
         val = db.get("hikkari.inline", "dead_bots", {})
@@ -619,24 +648,60 @@ class TokenObtainment(InlineUnit):
 
             from .. import main
 
-            for row in r.reply_markup.rows:
-                for button in row.buttons:
-                    btn_text = button.text.strip("@")
+            buttons = [b for row in r.reply_markup.rows for b in row.buttons]
+            custom = self._db.get("hikkari.inline", "custom_bot", False)
 
-                    if self._db.get("hikkari.inline", "custom_bot", False) and (
-                        self._db.get("hikkari.inline", "custom_bot", False) != btn_text
-                    ):
-                        continue
+            def _rank(btn):
+                name = btn.text.strip("@")
+                if custom:
+                    return 0 if name == custom else None
+                if name.lower().startswith("hikkari"):
+                    return 1
+                match = BOT_BASE_PATTERN.fullmatch(name)
+                if match and match.group(1) in main.LATIN_MOCK:
+                    return 2
+                return None
 
-                    _dead = _dead_bots(self._db)
-                    if btn_text in _dead.values():
-                        continue
+            ranked = sorted(
+                (
+                    (rank, idx, btn)
+                    for idx, btn in enumerate(buttons)
+                    if (rank := _rank(btn)) is not None
+                ),
+                key=lambda item: (item[0], item[1]),
+            )
 
-                    if not self._db.get("hikkari.inline", "custom_bot", False) and not (
-                        (match := BOT_BASE_PATTERN.fullmatch(btn_text))
-                        and match.group(1) in main.LATIN_MOCK
-                    ):
-                        continue
+            for rank, _, button in ranked:
+                btn_text = button.text.strip("@")
+
+                if btn_text in _dead_bots(self._db).values():
+                    continue
+
+                await fw_protect()
+
+                m = await conv.send_message(button.text)
+                r = await conv.get_response()
+
+                logger.debug(">> %s", m.raw_text)
+                logger.debug("<< %s", r.raw_text)
+
+                if revoke_token:
+                    await fw_protect()
+                    await m.delete()
+                    await r.delete()
+
+                    await fw_protect()
+
+                    m = await conv.send_message("/revoke")
+                    r = await conv.get_response()
+
+                    logger.debug(">> %s", m.raw_text)
+                    logger.debug("<< %s", r.raw_text)
+
+                    await fw_protect()
+
+                    await m.delete()
+                    await r.delete()
 
                     await fw_protect()
 
@@ -646,86 +711,82 @@ class TokenObtainment(InlineUnit):
                     logger.debug(">> %s", m.raw_text)
                     logger.debug("<< %s", r.raw_text)
 
-                    if revoke_token:
-                        await fw_protect()
-                        await m.delete()
-                        await r.delete()
+                found = _TOKEN_PATTERN.search(r.raw_text or "")
+                token = found.group(0) if found else None
 
-                        await fw_protect()
-
-                        m = await conv.send_message("/revoke")
-                        r = await conv.get_response()
-
-                        logger.debug(">> %s", m.raw_text)
-                        logger.debug("<< %s", r.raw_text)
-
-                        await fw_protect()
-
-                        await m.delete()
-                        await r.delete()
-
-                        await fw_protect()
-
-                        m = await conv.send_message(button.text)
-                        r = await conv.get_response()
-
-                        logger.debug(">> %s", m.raw_text)
-                        logger.debug("<< %s", r.raw_text)
-
-                    token = r.raw_text.splitlines()[1]
-
-                    if token.split(":", 1)[0] in _dead_bots(self._db):
-                        _d = _dead_bots(self._db)
-                        _d[token.split(":", 1)[0]] = btn_text
-                        self._db.set("hikkari.inline", "dead_bots", _d)
-                        await fw_protect()
-                        await m.delete()
-                        await r.delete()
-                        continue
-
-                    _persist_bot_token(self._db, token)
-                    self._token = token
-
+                if not token:
                     await fw_protect()
-
                     await m.delete()
                     await r.delete()
+                    continue
 
-                    _un = button.text.strip("@")
-                    _flag = f"inline_mode_ok_{_un}"
-                    if not self._db.get("hikkari.inline", _flag, False):
-                        for msg in [
-                            "/setinline",
-                            button.text,
-                            "user@hikkari:~$",
-                            "/setinlinefeedback",
-                            button.text,
-                            "Enabled",
-                        ]:
-                            await fw_protect()
-                            m = await conv.send_message(msg)
-                            r = await conv.get_response()
+                uid = token.split(":", 1)[0]
+                info = await _bot_get_me(token)
+                if uid in _dead_bots(self._db) or (info is not None and not info.get("ok")):
+                    _mark_dead_bot(self._db, uid, btn_text)
+                    logger.warning("Bot @%s is deleted or its token is invalid, skipping", btn_text)
+                    await fw_protect()
+                    await m.delete()
+                    await r.delete()
+                    continue
 
-                            logger.debug(">> %s", m.raw_text)
-                            logger.debug("<< %s", r.raw_text)
+                _persist_bot_token(self._db, token, btn_text)
+                self._token = token
 
-                            await fw_protect()
+                await fw_protect()
 
-                            await m.delete()
-                            await r.delete()
+                await m.delete()
+                await r.delete()
 
-                        self._db.set("hikkari.inline", _flag, True)
+                _flag = f"inline_mode_ok_{btn_text}"
+                supports = None
+                if info is not None:
+                    supports = bool(info.get("result", {}).get("supports_inline_queries"))
+                if supports:
+                    self._db.set("hikkari.inline", _flag, True)
+                    need_inline = False
+                elif supports is None:
+                    need_inline = not self._db.get("hikkari.inline", _flag, False)
+                else:
+                    need_inline = True
 
-                        if not self._db.get("hikkari.inline", "custom_bot", False):
-                            try:
-                                if not await self._apply_bot_avatar(conv, _un):
-                                    self._db.set("hikkari.inline", "avatar_pending", True)
-                            except Exception:
-                                logger.exception("Failed to set bot avatar")
+                if need_inline:
+                    logger.info("Enabling inline mode for @%s", btn_text)
+                    for msg in [
+                        "/setinline",
+                        button.text,
+                        "user@hikkari:~$",
+                        "/setinlinefeedback",
+                        button.text,
+                        "Enabled",
+                    ]:
+                        await fw_protect()
+                        m = await conv.send_message(msg)
+                        r = await conv.get_response()
+
+                        logger.debug(">> %s", m.raw_text)
+                        logger.debug("<< %s", r.raw_text)
+
+                        await fw_protect()
+
+                        await m.delete()
+                        await r.delete()
+
+                    self._db.set("hikkari.inline", _flag, True)
+
+                    if rank == 2:
+                        try:
+                            if not await self._apply_bot_avatar(conv, btn_text):
                                 self._db.set("hikkari.inline", "avatar_pending", True)
+                        except Exception:
+                            logger.exception("Failed to set bot avatar")
+                            self._db.set("hikkari.inline", "avatar_pending", True)
 
-                    # TODO: add bot commands setup
-                    return True
+                with contextlib.suppress(Exception):
+                    self._db.save()
+
+                logger.info("Using inline bot @%s", btn_text)
+                return True
 
         return await _no_bot_found()
 
