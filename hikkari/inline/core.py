@@ -320,6 +320,11 @@ class InlineManager(
                 self.init_complete = False
                 return
 
+        if not self._token or not isinstance(self._token, str):
+            logger.error("Inline bot token is missing, inline manager not started")
+            self.init_complete = False
+            return False
+
         self.init_complete = True
 
         # Keep BotFather inline mode on (some accounts lose it silently)
@@ -402,7 +407,13 @@ class InlineManager(
                 return False
             self._dead_bot_retry = True
             if await self._assert_token():
-                return await self.register_manager(ignore_token_checks=True)
+                if not self._token:
+                    from .token_obtainment import _load_bot_token
+
+                    self._token = _load_bot_token(self._db, tg_id=self._me) or False
+                if self._token:
+                    return await self.register_manager(ignore_token_checks=True)
+            self.init_complete = False
             return False
         except FloodWaitError as e:
             logger.error(
