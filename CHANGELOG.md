@@ -1,5 +1,36 @@
 # Hikkari Changelog
 
+## ✨ Hikkari 2.2.2
+
+ - inline bot: a deleted or deactivated bot no longer crashes startup, its token is dropped and skipped in BotFather search
+ - config buttons keep their emoji
+ - update notice has premium emoji, a green Diff button and the status message is removed after a minute
+ - Hikkari folder contains only Hikkari chats and the inline bot
+ - help shows the module banner from "# meta banner:"
+ - forms retry empty inline queries and wait for inline_message_id before editing
+ - inline messages are edited through the right datacenter
+ - rich forms fall back to text when external media is refused
+ - modules written for Hikka/Heroku import telethon, herokutl and hikkatl without source rewriting
+ - missing imports of saved modules are installed at boot, installed requirements are not reinstalled
+ - fix 100% CPU on start caused by repeated backup attempts
+
+## ✨ Hikkari 2.2.0
+
+ - rich buttons and premium emoji in forms, config, help, info and ping
+ - rich_mode is set per module and applies instantly, no restart
+ - premium status is re-checked every minute
+ - inline buttons from Hikka/Heroku modules work (Telethon-style buttons accepted)
+ - fix callbacks of tg-button in external modules (OpenDota pagination)
+ - forms no longer get edited twice after opening
+ - update notice has Update / Diff / Ignore, Diff is sent as one message with the file
+ - developer is shown in loader install cards
+ - media replied to .fcfg <module> banner_url is uploaded and saved as a link
+ - upload_provider option in HikkariConfig with automatic fallback
+ - fix inline form crash when banner media is unreachable
+ - log output hides access tokens
+ - backups from Hikka, Heroku, Legacy and GeekTG restore correctly
+ - hikkaritl 2.2.x, Telegram layer 237
+
 ## ✨ Hikkari 1.0.36
 
  - changelog shows recent git commits (updates & fixes), not only CHANGELOG.md
