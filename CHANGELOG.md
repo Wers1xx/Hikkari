@@ -1,5 +1,19 @@
 # Hikkari Changelog
 
+## ✨ Hikkari 2.2.2
+
+ - inline bot: a deleted or deactivated bot no longer crashes startup, its token is dropped and skipped in BotFather search
+ - config buttons keep their emoji
+ - update notice has premium emoji, a green Diff button and the status message is removed after a minute
+ - Hikkari folder contains only Hikkari chats and the inline bot
+ - help shows the module banner from "# meta banner:"
+ - forms retry empty inline queries and wait for inline_message_id before editing
+ - inline messages are edited through the right datacenter
+ - rich forms fall back to text when external media is refused
+ - modules written for Hikka/Heroku import telethon, herokutl and hikkatl without source rewriting
+ - missing imports of saved modules are installed at boot, installed requirements are not reinstalled
+ - fix 100% CPU on start caused by repeated backup attempts
+
 ## ✨ Hikkari 2.2.0
 
  - rich buttons and premium emoji in forms, config, help, info and ping

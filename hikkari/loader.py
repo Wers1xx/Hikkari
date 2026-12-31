@@ -24,6 +24,7 @@ import contextlib
 import contextvars
 import copy
 import importlib
+import importlib.abc
 import importlib.machinery
 import importlib.util
 import inspect
@@ -233,6 +234,8 @@ VALID_APT_PACKAGES = re.compile(
     re.MULTILINE,
 )
 
+_PIP_LOCK = asyncio.Lock()
+
 IMPORT_PIP_ALIASES = {
     "sklearn": "scikit-learn",
     "pil": "Pillow",
@@ -440,6 +443,27 @@ def _ensure_tl_aliases():
                     pass
     except Exception:
         pass
+
+
+_TL_NAMES = ("telethon", "hikkatl", "herokutl", "legacytl")
+
+
+class _TLAliasFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    def find_spec(self, fullname, path=None, target=None):
+        head, _, rest = fullname.partition(".")
+        if head in _TL_NAMES and rest:
+            return importlib.machinery.ModuleSpec(fullname, self)
+        return None
+
+    def create_module(self, spec):
+        return importlib.import_module("hikkaritl." + spec.name.partition(".")[2])
+
+    def exec_module(self, module):
+        return None
+
+
+if not any(isinstance(f, _TLAliasFinder) for f in sys.meta_path):
+    sys.meta_path.insert(0, _TLAliasFinder())
 
 
 _ensure_tl_aliases()
@@ -948,33 +972,6 @@ def need_update(*update_types: BotUpdateType):
 
 
 
-def _normalize_external_source(src: str) -> str:
-    """Rewrite telethon/herokutl/hikkatl imports to hikkaritl for external modules."""
-    if not src:
-        return src
-    # from telethon... / import telethon...
-    pairs = (
-        ("telethon", "hikkaritl"),
-        ("herokutl", "hikkaritl"),
-        ("hikkatl", "hikkaritl"),
-        ("heroku.tl", "hikkaritl"),
-    )
-    out = src
-    for old, new in pairs:
-        # from X import / from X.Y import
-        out = re.sub(
-            rf"(from\s+){re.escape(old)}(\b)",
-            rf"\1{new}\2",
-            out,
-        )
-        out = re.sub(
-            rf"(import\s+){re.escape(old)}(\b)",
-            rf"\1{new}\2",
-            out,
-        )
-    return out
-
-
 class Modules:
     """Stores all registered modules"""
 
@@ -1135,16 +1132,6 @@ class Modules:
                     _src = await asyncio.to_thread(
                         Path(mod).read_text, encoding="utf-8"
                     )
-                    if origin == "<file>":
-                        for _a, _b in (
-                            ("telethon", "hikkaritl"),
-                            ("herokutl", "hikkaritl"),
-                            ("hikkatl", "hikkaritl"),
-                            ("legacytl", "hikkaritl"),
-                        ):
-                            _src = _src.replace(f"from {_a}", f"from {_b}").replace(
-                                f"import {_a}", f"import {_b}"
-                            )
                     spec = importlib.machinery.ModuleSpec(
                         module_name,
                         StringLoader(_src, user_friendly_origin),
@@ -1193,53 +1180,55 @@ class Modules:
         )
 
         async def _exec_module():
-            attempted = False
+            tried: set = set()
             while True:
                 try:
                     spec.loader.exec_module(module)
                     break
                 except ImportError as e:
-                    if not spec.loader.data or attempted:
+                    if not spec.loader.data or len(tried) >= 8:
                         raise
 
                     data = spec.loader.data
                     if isinstance(data, bytes):
                         data = data.decode("utf-8", errors="ignore")
 
-                    match = VALID_PIP_PACKAGES.search(data)
-                    if not match:
+                    exc_name = (getattr(e, "name", None) or "").lower()
+                    top = exc_name.split(".")[0]
+                    if top in tried:
                         raise
 
-                    requirements = list(
-                        filter(
-                            lambda x: not x.startswith(("-", "_", ".")),
-                            map(
-                                str.strip,
-                                match.group(1).split(),
-                            ),
+                    requirements = []
+                    match = VALID_PIP_PACKAGES.search(data)
+                    if match:
+                        requirements = list(
+                            filter(
+                                lambda x: not x.startswith(("-", "_", ".")),
+                                map(str.strip, match.group(1).split()),
+                            )
                         )
+
+                    internal = top.startswith(
+                        ("hikka", "hikkari", "heroku", "herokutl", "legacy", "telethon", "friendly_telegram", "geektg")
                     )
-
-                    exc_name = (getattr(e, "name", None) or "").lower()
-
-                    # Only install declared requires + known aliases — not random import names
-                    alias = IMPORT_PIP_ALIASES.get(exc_name, "")
-                    if alias and alias not in requirements:
-                        requirements.append(alias)
+                    if top and top.isidentifier() and not internal:
+                        pip_name = IMPORT_PIP_ALIASES.get(top, "") or top
+                        if pip_name not in requirements:
+                            requirements.append(pip_name)
                     requirements = [r for r in requirements if r and r[0] not in "-_."]
                     if not requirements:
                         raise
                     loader_mod = self.lookup("LoaderMod")
                     if loader_mod is None:
                         raise
-                    result = await loader_mod.install_requirements(requirements)
+                    tried.add(top)
+                    async with _PIP_LOCK:
+                        result = await loader_mod.install_requirements(requirements)
 
                     importlib.invalidate_caches()
 
                     if not result:
                         raise
-
-                    attempted = True
 
         await _exec_module()
 

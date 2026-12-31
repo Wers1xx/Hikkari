@@ -444,6 +444,22 @@ class TelethonBot:
             self.client._get_response_message(request, result, entity)
         )
 
+    async def _call_inline(self, request, inline_id):
+        dc_id = getattr(inline_id, "dc_id", None)
+        own_dc = getattr(getattr(self.client, "session", None), "dc_id", None)
+        if (
+            dc_id
+            and own_dc
+            and int(dc_id) != int(own_dc)
+            and hasattr(self.client, "_borrow_exported_sender")
+        ):
+            sender = await self.client._borrow_exported_sender(int(dc_id))
+            try:
+                return await self.client._call(sender, request)
+            finally:
+                await self.client._return_exported_sender(sender)
+        return await self.client(request)
+
     async def edit_rich_message(
         self,
         html: str | None = None,
@@ -471,8 +487,9 @@ class TelethonBot:
         rich_input = self._rich_input(html, markdown, rich_message)
         fallback_text = self._rich_fallback_text(html, markdown, rich_message)
         if inline_message_id is not None:
+            _inline_id = self._coerce_inline_message_id(inline_message_id)
             request = EditInlineBotMessageRequest(
-                id=self._coerce_inline_message_id(inline_message_id),
+                id=_inline_id,
                 message=fallback_text,
                 entities=self._rich_fallback_entities(html, rich_message),
                 no_webpage=True,
@@ -480,11 +497,11 @@ class TelethonBot:
                 reply_markup=markup,
             )
             try:
-                return await self.client(request)
+                return await self._call_inline(request, _inline_id)
             except ConnectionError:
                 try:
                     await self.client.connect()
-                    return await self.client(request)
+                    return await self._call_inline(request, _inline_id)
                 except Exception:
                     raise
 
@@ -696,12 +713,13 @@ class TelethonBot:
             inline_id = self._coerce_inline_message_id(inline_message_id)
             input_media = self._coerce_input_media(media)
             markup = self._build_reply_markup(reply_markup)
-            return await self.client(
+            return await self._call_inline(
                 EditInlineBotMessageRequest(
                     id=inline_id,
                     media=input_media,
                     reply_markup=markup,
-                )
+                ),
+                inline_id,
             )
 
         return await self.client.edit_message(
@@ -755,11 +773,12 @@ class TelethonBot:
 
         if inline_message_id is not None:
             inline_id = self._coerce_inline_message_id(inline_message_id)
-            return await self.client(
+            return await self._call_inline(
                 EditInlineBotMessageRequest(
                     id=inline_id,
                     reply_markup=markup,
-                )
+                ),
+                inline_id,
             )
 
         return await self.client.edit_message(

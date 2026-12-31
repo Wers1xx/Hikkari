@@ -1034,11 +1034,14 @@ class Utils(InlineUnit):
                         )
                         return True
                     except Exception as e:
-                        logger.warning(
-                            "edit_rich_message failed, classic path: %s",
-                            e,
-                            exc_info=True,
-                        )
+                        if "MessageIdInvalid" in type(e).__name__ or "MESSAGE_ID_INVALID" in str(e).upper():
+                            logger.debug("edit_rich_message: message id not editable: %s", e)
+                        else:
+                            logger.warning(
+                                "edit_rich_message failed, classic path: %s",
+                                e,
+                                exc_info=True,
+                            )
 
                 if mid:
                     pure = isinstance(rm, str) and "<tg-button" in rm
@@ -1154,6 +1157,24 @@ class Utils(InlineUnit):
             or unit.get("inline_message_id", False)
             or getattr(query, "inline_message_id", None)
         )
+
+        if (
+            not chat_id
+            and not message_id
+            and not inline_message_id
+            and unit_id is not None
+            and unit_id in self._units
+        ):
+            for _ in range(25):
+                await asyncio.sleep(0.2)
+                _u = self._units.get(unit_id) or {}
+                inline_message_id = _u.get("inline_message_id") or False
+                chat_id = chat_id or _u.get("chat")
+                message_id = message_id or _u.get("message_id")
+                if inline_message_id or (chat_id and message_id):
+                    break
+            if unit_id in self._units:
+                unit = self._units[unit_id]
 
         if not chat_id and not message_id and not inline_message_id:
             logger.warning(

@@ -1445,16 +1445,45 @@ class LoaderMod(loader.Module):
         )
         need_user_flag = loader.USER_INSTALL and not is_venv
 
+        def _missing(reqs):
+            try:
+                from importlib import metadata as _md
+                from packaging.requirements import Requirement
+            except Exception:
+                return list(reqs)
+            todo = []
+            for r in reqs:
+                try:
+                    if "://" in str(r) or "@" in str(r):
+                        todo.append(r)
+                        continue
+                    rq = Requirement(str(r))
+                    if rq.marker and not rq.marker.evaluate():
+                        continue
+                    if rq.specifier.contains(_md.version(rq.name), prereleases=True):
+                        continue
+                except Exception:
+                    pass
+                todo.append(r)
+            return todo
+
+        requirements = await asyncio.to_thread(_missing, requirements)
+        if not requirements:
+            return True
+
         cmd = [
             sys.executable,
             "-m",
             "pip",
             "install",
-            "--upgrade",
             "-q",
             "--disable-pip-version-check",
             "--no-warn-script-location",
             "--prefer-binary",
+            "--timeout",
+            "30",
+            "--retries",
+            "2",
             *(["--user"] if need_user_flag else []),
             *requirements,
         ]
@@ -1468,7 +1497,32 @@ class LoaderMod(loader.Module):
                 limit=256 * 1024,  # cap pipe buffers — heavy wheels spam logs
             )
 
-            out, err = await pip.communicate()
+            logger.info("pip install started: %s", " ".join(requirements))
+            _t0 = time.monotonic()
+            _task = asyncio.ensure_future(pip.communicate())
+            while True:
+                done, _ = await asyncio.wait({_task}, timeout=20)
+                if done:
+                    out, err = _task.result()
+                    break
+                _spent = int(time.monotonic() - _t0)
+                logger.warning(
+                    "pip still running after %ss (pid %s): %s",
+                    _spent,
+                    pip.pid,
+                    " ".join(requirements),
+                )
+                if _spent >= 420:
+                    with contextlib.suppress(Exception):
+                        pip.kill()
+                    _task.cancel()
+                    logger.error(
+                        "Pip requirements install timed out: %s", " ".join(cmd)
+                    )
+                    return False
+            logger.info(
+                "pip install finished in %.1fs, code %s", time.monotonic() - _t0, pip.returncode
+            )
         except Exception:
             logger.exception("Pip requirements install failed to start: %s", cmd)
             return False

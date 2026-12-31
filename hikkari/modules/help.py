@@ -118,6 +118,40 @@ class Help(loader.Module):
             self.config["plain_emoji"] = "<tg-emoji emoji-id=5931409969613116639>🛡</tg-emoji>"
             self.config["desc_icon"] = "<tg-emoji emoji-id=5438496463044752972>⭐️</tg-emoji>"
 
+    def _module_source(self, module) -> str:
+        sys_module = None
+        with contextlib.suppress(Exception):
+            sys_module = inspect.getmodule(module)
+        with contextlib.suppress(Exception):
+            raw = getattr(getattr(sys_module, "__loader__", None), "data", None)
+            if isinstance(raw, (bytes, bytearray)) and raw:
+                return bytes(raw).decode("utf-8", errors="ignore")
+            if isinstance(raw, str) and raw:
+                return raw
+        with contextlib.suppress(Exception):
+            from pathlib import Path as _P
+
+            for attr in ("__source_path__", "__file__", "_file"):
+                fp = getattr(module, attr, None)
+                if fp and _P(str(fp)).is_file():
+                    return _P(str(fp)).read_text(encoding="utf-8", errors="ignore")
+        with contextlib.suppress(Exception):
+            from pathlib import Path as _P
+
+            from ..loader import LOADED_MODULES_DIR
+
+            disk = _P(LOADED_MODULES_DIR) / f"{module.__class__.__name__}_{self._client.tg_id}.py"
+            if disk.is_file():
+                return disk.read_text(encoding="utf-8", errors="ignore")
+        with contextlib.suppress(Exception):
+            return inspect.getsource(sys_module)
+        return getattr(module, "__source__", "") or ""
+
+    def _module_banner(self, module) -> str | None:
+        with contextlib.suppress(Exception):
+            return self._get_banner_url(self._module_source(module))
+        return None
+
     def _get_banner_url(self, doc: str):
         if not doc:
             return None
@@ -396,20 +430,11 @@ class Help(loader.Module):
         banner_kwargs = {}
         if self.config["show_preview_in_help"]:
             try:
-                source = getattr(module, "__source__", None) or ""
-                if not source or "# meta banner" not in source.lower():
-                    with contextlib.suppress(Exception):
-                        from pathlib import Path as _P
-                        for attr in ("__file__", "_file"):
-                            fp = getattr(module, attr, None)
-                            if fp and _P(str(fp)).is_file():
-                                source = _P(str(fp)).read_text(
-                                    encoding="utf-8", errors="ignore"
-                                )
-                                break
-                banner_url = self._get_banner_url(source) if source else None
-                if not banner_url:
-                    banner_url = str(self.config.get("banner_url") or "").strip() or None
+                from ..utils.rich_api import pick_banner_url as _pbu
+
+                banner_url = self._module_banner(module) or _pbu(
+                    self.config.get("banner_url")
+                )
                 if banner_url and str(banner_url).startswith(("http://", "https://")):
                     banner_kwargs = {
                         "file": InputMediaWebPage(banner_url, optional=True),
@@ -499,30 +524,7 @@ class Help(loader.Module):
                 with contextlib.suppress(Exception):
                     html = to_rich_compatible(html)
 
-                meta_b = None
-                with contextlib.suppress(Exception):
-                    src = ""
-                    origin = getattr(module, "__origin__", "") or ""
-                    if origin and not str(origin).startswith("<"):
-                        from pathlib import Path as _P
-                        if _P(str(origin)).is_file():
-                            src = ""  # skip slow full-file read
-                    if hasattr(self, "_get_banner_url"):
-                        meta_b = self._get_banner_url(src) if src else None
-                    elif hasattr(module, "strings"):
-                        pass
-                # meta from module file via loader helper if present
-                with contextlib.suppress(Exception):
-                    loader_mod = self.lookup("Loader") or self.lookup("LoaderMod")
-                    if loader_mod and hasattr(loader_mod, "_get_banner_url"):
-                        origin = getattr(module, "__origin__", "") or ""
-                        if origin and not str(origin).startswith("<core"):
-                            from pathlib import Path as _P
-                            pth = _P(str(origin))
-                            if pth.is_file():
-                                meta_b = loader_mod._get_banner_url(
-                                    ""  # skip slow full-file read
-                                )
+                meta_b = self._module_banner(module)
                 burl = meta_b or pick_banner_url(self.config.get("banner_url"))
                 if burl:
                     html = inject_banner_html(html, burl, force=True, quote=bool(self.config.get("rich_quote_media")))

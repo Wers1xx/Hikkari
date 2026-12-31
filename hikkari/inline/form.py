@@ -527,7 +527,15 @@ class Form(InlineUnit):
                 await self._client.send_message(message, msg)
 
         try:
-            m = await self._invoke_unit(unit_id, message)
+            for _attempt in range(3):
+                try:
+                    m = await self._invoke_unit(unit_id, message)
+                    break
+                except Exception as _e:
+                    if "No query results" in str(_e) and _attempt < 2:
+                        await asyncio.sleep(1.5)
+                        continue
+                    raise
         except ChatSendInlineForbiddenError:
             await answer(self.translator.getkey("inline.inline403"))
             with contextlib.suppress(Exception):
@@ -1163,6 +1171,7 @@ class Form(InlineUnit):
                             thumb = _v
                             break
 
+                    btns = None
                     try:
                         from ..utils.rich_api import answer_inline_rich, _find_bot_token
                         token = _find_bot_token(self._client) or getattr(
@@ -1171,30 +1180,46 @@ class Form(InlineUnit):
                         qid = getattr(inline_query, "query_id", None) or getattr(
                             inline_query, "id", None
                         )
-                        if token and qid is not None:
-                            ok = await answer_inline_rich(
-                                str(token),
-                                qid,
-                                str(rich_value),
-                                title="Hikkari",
-                                description="Config",
-                                result_id=(uid or utils.rand(16))[:64],
-                                reply_markup=None,
-                                thumbnail_url=thumb,
-                            )
-                            if ok:
-                                return
-                        await inline_query.answer(
-                            [
-                                await inline_query.rich_article(
-                                    title="Hikkari",
-                                    html=str(rich_value),
-                                    buttons=None,
-                                    id=utils.rand(20),
+                        _bare = re.sub(
+                            r"<figure\b[^>]*>.*?</figure>|<img\b[^>]*>|<video\b[^>]*>.*?</video>",
+                            "",
+                            str(rich_value),
+                            flags=re.I | re.S,
+                        ).strip()
+                        _last_err = None
+                        for _val, _thumb in ((str(rich_value), thumb), (_bare, None)):
+                            try:
+                                if token and qid is not None:
+                                    ok = await answer_inline_rich(
+                                        str(token),
+                                        qid,
+                                        _val,
+                                        title="Hikkari",
+                                        description="Config",
+                                        result_id=(uid or utils.rand(16))[:64],
+                                        reply_markup=None,
+                                        thumbnail_url=_thumb,
+                                    )
+                                    if ok:
+                                        return
+                                await inline_query.answer(
+                                    [
+                                        await inline_query.rich_article(
+                                            title="Hikkari",
+                                            html=_val,
+                                            buttons=None,
+                                            id=utils.rand(20),
+                                        )
+                                    ],
+                                    cache_time=0,
                                 )
-                            ],
-                            cache_time=0,
-                        )
+                                return
+                            except Exception as _e:
+                                _last_err = _e
+                                if "EXTERNAL_MEDIA" not in str(_e).upper():
+                                    raise
+                        if _last_err:
+                            raise _last_err
                     except Exception:
                         logger.exception(
                             "rich_article failed, classic article fallback"
