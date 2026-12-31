@@ -34,6 +34,8 @@ from hikkaritl.errors.rpcerrorlist import (
     AuthKeyUnregisteredError,
     FloodWaitError,
     InputUserDeactivatedError,
+    UserDeactivatedBanError,
+    UserDeactivatedError,
     UserIsBlockedError,
     YouBlockedUserError,
 )
@@ -388,6 +390,20 @@ class InlineManager(
                 return False
             self._token_retry_done = True
             return await self._dp_revoke_token(False)
+        except (UserDeactivatedError, UserDeactivatedBanError):
+            from .token_obtainment import _forget_dead_bot
+
+            logger.error("Inline bot is deleted/deactivated, dropping its token")
+            _forget_dead_bot(self._db, self._token, tg_id=self._me)
+            self._token = False
+            self._bot_client = None
+            self.init_complete = False
+            if getattr(self, "_dead_bot_retry", False):
+                return False
+            self._dead_bot_retry = True
+            if await self._assert_token():
+                return await self.register_manager(ignore_token_checks=True)
+            return False
         except FloodWaitError as e:
             logger.error(
                 "Inline bot authorization flood wait: %ss. "

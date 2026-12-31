@@ -176,6 +176,34 @@ def _load_bot_token(db, tg_id: int | None = None) -> str | None:
     return token
 
 
+def _dead_bots(db) -> dict:
+    try:
+        val = db.get("hikkari.inline", "dead_bots", {})
+        return dict(val) if isinstance(val, dict) else {}
+    except Exception:
+        return {}
+
+
+def _forget_dead_bot(db, token: str | None, tg_id: int | None = None) -> None:
+    dead = _dead_bots(db)
+    uid = str(token).split(":", 1)[0] if token else ""
+    name = None
+    with contextlib.suppress(Exception):
+        name = db.get("hikkari.inline", "bot_username", None)
+    if uid:
+        dead[uid] = name or ""
+    with contextlib.suppress(Exception):
+        db.set("hikkari.inline", "dead_bots", dead)
+        for mod in ("hikkari.inline", "heroku.inline", "hikka.inline"):
+            db.set(mod, "bot_token", None)
+        db.set("hikkari.inline", "bot_username", None)
+        db.set("hikkari.inline", "inline_mode_ok", False)
+        db.save()
+    for path in _token_backup_paths(tg_id) + _token_backup_paths():
+        with contextlib.suppress(Exception):
+            path.unlink(missing_ok=True)
+
+
 class TokenObtainment(InlineUnit):
 
     async def _resolve_bot_avatar_path(self) -> str | None:
@@ -600,6 +628,10 @@ class TokenObtainment(InlineUnit):
                     ):
                         continue
 
+                    _dead = _dead_bots(self._db)
+                    if btn_text in _dead.values():
+                        continue
+
                     if not self._db.get("hikkari.inline", "custom_bot", False) and not (
                         (match := BOT_BASE_PATTERN.fullmatch(btn_text))
                         and match.group(1) in main.LATIN_MOCK
@@ -641,6 +673,15 @@ class TokenObtainment(InlineUnit):
                         logger.debug("<< %s", r.raw_text)
 
                     token = r.raw_text.splitlines()[1]
+
+                    if token.split(":", 1)[0] in _dead_bots(self._db):
+                        _d = _dead_bots(self._db)
+                        _d[token.split(":", 1)[0]] = btn_text
+                        self._db.set("hikkari.inline", "dead_bots", _d)
+                        await fw_protect()
+                        await m.delete()
+                        await r.delete()
+                        continue
 
                     _persist_bot_token(self._db, token)
                     self._token = token
