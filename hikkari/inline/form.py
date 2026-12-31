@@ -527,7 +527,15 @@ class Form(InlineUnit):
                 await self._client.send_message(message, msg)
 
         try:
-            m = await self._invoke_unit(unit_id, message)
+            for _attempt in range(3):
+                try:
+                    m = await self._invoke_unit(unit_id, message)
+                    break
+                except Exception as _e:
+                    if "No query results" in str(_e) and _attempt < 2:
+                        await asyncio.sleep(1.5)
+                        continue
+                    raise
         except ChatSendInlineForbiddenError:
             await answer(self.translator.getkey("inline.inline403"))
             with contextlib.suppress(Exception):
