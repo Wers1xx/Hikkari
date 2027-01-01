@@ -630,7 +630,8 @@ class InlineManager(
 
         async def event_poller():
             nonlocal exception
-            await asyncio.wait_for(event.wait(), timeout=4)
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(event.wait(), timeout=4)
             if self._error_events.get(unit_id):
                 exception = self._error_events[unit_id]
 

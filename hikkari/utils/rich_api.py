@@ -827,6 +827,26 @@ def strip_external_media_for_inline(html: str) -> str:
 
 
 
+def strip_all_media(html: str) -> str:
+    if not html:
+        return html
+    text = str(html)
+    for tag in ("tg-slideshow", "audio", "video"):
+        text = re.sub(
+            rf"<{tag}\b[^>]*>.*?</{tag}>", "", text, flags=re.I | re.S
+        )
+
+    def _figure(m):
+        cap = re.search(
+            r"<figcaption\b[^>]*>(.*?)</figcaption>", m.group(0), flags=re.I | re.S
+        )
+        return f"<p>{cap.group(1)}</p>" if cap else ""
+
+    text = re.sub(r"<figure\b[^>]*>.*?</figure>", _figure, text, flags=re.I | re.S)
+    text = re.sub(r"<img\b[^>]*>", "", text, flags=re.I)
+    return text.strip() or str(html)
+
+
 async def answer_inline_rich(
     token: str,
     inline_query_id: str | int,
@@ -916,18 +936,26 @@ async def answer_inline_rich(
                 )
                 return True
             err = err2 or err
-        # 3) last try: no reply_markup
-        if reply_markup is not None:
-            reply_markup = None
-            stripped = strip_external_media_for_inline(html)
-            ok3, err3 = await _post(stripped or html, None, rid_suffix="_nm2")
+        bare = strip_all_media(html)
+        if bare and bare != stripped:
+            ok3, err3 = await _post(bare, None, rid_suffix="_nm2")
             if ok3:
                 logger.info(
-                    "answerInlineQuery(rich) OK stripped+no kb id=%s",
+                    "answerInlineQuery(rich) OK without any media id=%s",
                     inline_query_id,
                 )
                 return True
             err = err3 or err
+        if reply_markup is not None:
+            reply_markup = None
+            ok4, err4 = await _post(bare or html, None, rid_suffix="_nm3")
+            if ok4:
+                logger.info(
+                    "answerInlineQuery(rich) OK without media and keyboard id=%s",
+                    inline_query_id,
+                )
+                return True
+            err = err4 or err
 
     # single warning (avoid log spam from callers retrying)
     logger.warning("answerInlineQuery(rich) failed: %s", err)
